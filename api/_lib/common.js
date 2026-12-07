@@ -105,6 +105,71 @@ async function verifyAndRecord(env, reference) {
   return summary || { result: 'unknown_reference' };
 }
 
+
+/* ---------- Admin management helpers (Stage 1) ---------- */
+// Generic Supabase REST call with the secret key (insert / update / delete). Returns parsed JSON or null.
+async function supabaseRest(env, method, pathAndQuery, body, prefer) {
+  const r = await fetch(env.supabaseUrl + '/rest/v1/' + pathAndQuery, {
+    method,
+    headers: supabaseHeaders(env, prefer ? { Prefer: prefer } : {}),
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  const text = await r.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (_) { /* ignore */ }
+  if (!r.ok) {
+    const e = new Error('Supabase ' + method + ' failed (' + r.status + '): ' + (data && data.message ? data.message : text.slice(0, 200)));
+    e.supabaseMessage = data && data.message ? String(data.message) : '';
+    throw e;
+  }
+  return data;
+}
+
+// Supabase Auth admin API (create / update / delete sign-in accounts). Needs the secret key.
+async function authAdmin(env, method, path, body) {
+  const r = await fetch(env.supabaseUrl + '/auth/v1/admin' + path, {
+    method,
+    headers: supabaseHeaders(env),
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  const text = await r.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (_) { /* ignore */ }
+  return { httpStatus: r.status, ok: r.ok, data };
+}
+
+/*
+ * Who is calling? Reads the Bearer token the admin dashboard sends, asks Supabase Auth whether it is a
+ * genuine, unexpired session, then reads the caller's role FROM THE DATABASE. Nothing the browser says
+ * about its own role is trusted. Returns { user, admin } or { error: {status, code, message} }.
+ */
+async function getAdminCaller(env, req) {
+  const header = String(req.headers.authorization || '');
+  const m = /^Bearer\s+([A-Za-z0-9._-]{20,4096})$/.exec(header);
+  if (!m) return { error: { status: 401, code: 'not_signed_in', message: 'Please sign in again.' } };
+  const r = await fetch(env.supabaseUrl + '/auth/v1/user', {
+    method: 'GET',
+    headers: { apikey: env.supabaseKey, Authorization: 'Bearer ' + m[1] }
+  });
+  const text = await r.text();
+  let user = null;
+  try { user = text ? JSON.parse(text) : null; } catch (_) { /* ignore */ }
+  if (!r.ok || !user || !UUID_RE.test(String(user.id || ''))) {
+    return { error: { status: 401, code: 'not_signed_in', message: 'Your session has expired. Please sign in again.' } };
+  }
+  const rows = await supabaseGet(env, 'admin_users?user_id=eq.' + user.id + '&select=user_id,role,scope_all,email');
+  const admin = Array.isArray(rows) ? rows[0] : null;
+  if (!admin) return { error: { status: 403, code: 'not_admin', message: 'This account is not an administrator.' } };
+  return { user, admin };
+}
+
+const TEMP_PW_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+function makeTempPassword() {
+  let s = '';
+  for (let i = 0; i < 16; i++) s += TEMP_PW_ALPHABET[crypto.randomInt(TEMP_PW_ALPHABET.length)];
+  return s;
+}
+
 /* ---------- misc ---------- */
 function makeReference() {
   let s = '';
@@ -155,5 +220,6 @@ function verifyPaystackSignature(rawBody, signature, secret) {
 module.exports = {
   UUID_RE, REFERENCE_RE,
   readEnv, send, supabaseGet, supabaseRpc, paystackRequest, verifyAndRecord,
+  supabaseRest, authAdmin, getAdminCaller, makeTempPassword,
   makeReference, getSiteUrl, readRawBody, readJson, sameOrigin, verifyPaystackSignature
 };

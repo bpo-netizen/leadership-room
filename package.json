@@ -4,6 +4,8 @@
   "private": true,
   "description": "Leadership Room website with Supabase, Paystack and Vercel (no runtime dependencies).",
   "scripts": {
-    "test": "node --test tests/api.test.js"
+    "test": "node --test tests/api.test.js tests/admin-users.test.js",
+    "test:db": "tests/db/run_tests.sh",
+    "test:ui": "node tests/admin-ui.js"
   }
 }
