@@ -95,13 +95,22 @@ test('register: validates the form before touching any service', async () => {
   const h = require('../api/register.js');
   for (const bad of [
     validForm({ website: 'http://spam' }), validForm({ email: 'nope' }), validForm({ full_name: 'A' }),
-    validForm({ phone: 'abc' }), validForm({ item_type: 'general' }), validForm({ item_id: 'not-a-uuid' }),
-    validForm({ amount_ngn: 'abc' })
+    validForm({ item_type: 'general' }), validForm({ item_id: 'not-a-uuid' })
   ]) {
     const res = mockRes(); await h(mockReq({ body: bad }), res);
     assert.equal(res.statusCode, 400, JSON.stringify(bad));
   }
   assert.equal(calls.length, 0);
+});
+
+test('register: a malformed phone number or amount is refused after the programme is looked up, before anything is created', async () => {
+  setEnv(); fresh();
+  for (const bad of [validForm({ phone: 'abc' }), validForm({ phone: '' }), validForm({ amount_ngn: 'abc' })]) {
+    const calls = installFetch([eventLookup(openEvent)]);
+    const res = mockRes(); await require('../api/register.js')(mockReq({ body: bad }), res);
+    assert.equal(res.statusCode, 400, JSON.stringify(bad));
+    assert.equal(calls.length, 1, 'only the programme lookup; no registration, no payment');
+  }
 });
 
 test('register: refuses closed / unpublished / unknown events', async () => {
@@ -135,7 +144,7 @@ test('register: happy path (₦1,500) creates registration, initialises Paystack
   setEnv(); fresh();
   const calls = installFetch([
     eventLookup(openEvent),
-    (c) => c.url.endsWith('/rpc/start_registration') ? { status: 200, json: { result: 'started', registration_id: 'rid-1', registration_number: 'LRCT-001', reference: c.body.p_reference } } : null,
+    (c) => c.url.endsWith('/rpc/begin_registration') ? { status: 200, json: { result: 'started', registration_id: 'rid-1', registration_number: 'LRCT-001', reference: c.body.p_reference } } : null,
     (c) => c.url === 'https://api.paystack.co/transaction/initialize' ? { status: 200, json: { status: true, data: { authorization_url: 'https://checkout.paystack.com/abc', access_code: 'abc', reference: c.body.reference } } } : null
   ]);
   const res = mockRes(); await require('../api/register.js')(mockReq({ body: validForm() }), res);
@@ -146,7 +155,7 @@ test('register: happy path (₦1,500) creates registration, initialises Paystack
   assert.match(res.json.reference, /^LR-[A-Z0-9]{16}$/);
   assert.ok(!res.body.includes(SECRET) && !res.body.includes(SERVICE));
 
-  const rpc = calls.find((c) => c.url.endsWith('/rpc/start_registration'));
+  const rpc = calls.find((c) => c.url.endsWith('/rpc/begin_registration'));
   assert.equal(rpc.body.p_amount_kobo, 150000);
   assert.equal(rpc.body.p_email, 'ada@example.com');
   assert.equal(rpc.body.p_reference, res.json.reference);
@@ -166,7 +175,7 @@ test('register: attendee may pay more than the minimum', async () => {
   setEnv(); fresh();
   const calls = installFetch([
     eventLookup(openEvent),
-    (c) => c.url.endsWith('/rpc/start_registration') ? { status: 200, json: { result: 'started', registration_id: 'r', registration_number: 'LRCT-002', reference: c.body.p_reference } } : null,
+    (c) => c.url.endsWith('/rpc/begin_registration') ? { status: 200, json: { result: 'started', registration_id: 'r', registration_number: 'LRCT-002', reference: c.body.p_reference } } : null,
     (c) => c.url.includes('/transaction/initialize') ? { status: 200, json: { status: true, data: { authorization_url: 'https://checkout.paystack.com/x', reference: c.body.reference } } } : null
   ]);
   const res = mockRes(); await require('../api/register.js')(mockReq({ body: validForm({ amount_ngn: '2750.50' }) }), res);
@@ -179,7 +188,7 @@ test('register: every registration gets its own unique reference', async () => {
   const seen = new Set();
   for (let i = 0; i < 200; i++) {
     installFetch([eventLookup(openEvent),
-      (c) => c.url.endsWith('/rpc/start_registration') ? { status: 200, json: { result: 'started', registration_id: 'r', registration_number: 'LRCT-001', reference: c.body.p_reference } } : null,
+      (c) => c.url.endsWith('/rpc/begin_registration') ? { status: 200, json: { result: 'started', registration_id: 'r', registration_number: 'LRCT-001', reference: c.body.p_reference } } : null,
       (c) => c.url.includes('/transaction/initialize') ? { status: 200, json: { status: true, data: { authorization_url: 'u', reference: c.body.reference } } } : null]);
     const res = mockRes(); await require('../api/register.js')(mockReq({ body: validForm() }), res);
     seen.add(res.json.reference);
@@ -190,7 +199,7 @@ test('register: every registration gets its own unique reference', async () => {
 test('register: already-paid attendee is told their number and no payment is started', async () => {
   setEnv(); fresh();
   const calls = installFetch([eventLookup(openEvent),
-    (c) => c.url.endsWith('/rpc/start_registration') ? { status: 200, json: { result: 'already_paid', registration_number: 'LRCT-007' } } : null]);
+    (c) => c.url.endsWith('/rpc/begin_registration') ? { status: 200, json: { result: 'already_registered', registration_number: 'LRCT-007' } } : null]);
   const res = mockRes(); await require('../api/register.js')(mockReq({ body: validForm() }), res);
   assert.equal(res.statusCode, 409);
   assert.equal(res.json.error, 'already_registered');
@@ -201,7 +210,7 @@ test('register: already-paid attendee is told their number and no payment is sta
 test('register: if Paystack cannot initialise, the attempt is marked failed and the user gets a safe message', async () => {
   setEnv(); fresh();
   const calls = installFetch([eventLookup(openEvent),
-    (c) => c.url.endsWith('/rpc/start_registration') ? { status: 200, json: { result: 'started', registration_id: 'r', registration_number: 'LRCT-003', reference: c.body.p_reference } } : null,
+    (c) => c.url.endsWith('/rpc/begin_registration') ? { status: 200, json: { result: 'started', registration_id: 'r', registration_number: 'LRCT-003', reference: c.body.p_reference } } : null,
     (c) => c.url.includes('/transaction/initialize') ? { status: 400, json: { status: false, message: 'Invalid key' } } : null,
     (c) => c.url.endsWith('/rpc/record_payment_result') ? { status: 200, json: { result: 'failed' } } : null]);
   const res = mockRes(); await require('../api/register.js')(mockReq({ body: validForm() }), res);
@@ -212,7 +221,7 @@ test('register: if Paystack cannot initialise, the attempt is marked failed and 
 
 test('register: a Supabase failure returns a generic error (no internals leaked)', async () => {
   setEnv(); fresh();
-  installFetch([eventLookup(openEvent), (c) => c.url.endsWith('/rpc/start_registration') ? { status: 500, json: { message: 'relation secret_table missing' } } : null]);
+  installFetch([eventLookup(openEvent), (c) => c.url.endsWith('/rpc/begin_registration') ? { status: 500, json: { message: 'relation secret_table missing' } } : null]);
   const res = mockRes(); await require('../api/register.js')(mockReq({ body: validForm() }), res);
   assert.equal(res.statusCode, 500);
   assert.ok(!res.body.includes('secret_table'));

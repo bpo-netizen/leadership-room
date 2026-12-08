@@ -22,6 +22,8 @@ process.env.SITE_URL = 'http://localhost:4173';
 /* ---------- simulated back-end state ---------- */
 const EVENT_ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 const state = {
+  admin_users: [{ user_id: 'u-gift', role: 'super_admin', scope_all: false, email: 'gift@example.com', full_name: 'Gift' }],
+  admin_scopes: [],
   events: [{ id: EVENT_ID, title: 'Leadership Room Campus Tour 2027 — Ago-Iwoye Edition', slug: 'campus-tour-ago-iwoye', event_date: null, venue: 'Olabisi Onabanjo University, Ago-Iwoye', description: '', flyer_url: null, registration_type: 'built_in', registration_open: true, status: 'published', min_amount_ngn: 1500, theme: 'The Weight of Influence', registration_prefix: 'LRCT', created_at: '2026-01-01T00:00:00Z' }],
   editions: [], announcements: [], registrations: [], tx: [], counter: 0, paystackPaid: new Set(), webhookLog: []
 };
@@ -32,15 +34,17 @@ function fakeSupabaseAndPaystack() {
     const body = opts.body ? JSON.parse(opts.body) : undefined;
     const reply = (status, json) => ({ ok: status < 300, status, text: async () => JSON.stringify(json) });
     if (url.startsWith('https://fake.supabase.co/rest/v1/events?')) return reply(200, state.events.filter((e) => url.includes(e.id)));
-    if (url.endsWith('/rpc/start_registration')) {
+    if (url.endsWith('/rpc/begin_registration')) {
       const email = body.p_email.toLowerCase();
       let reg = state.registrations.find((r) => r.email.toLowerCase() === email && (r.event_id || r.edition_id) === body.p_item_id);
-      if (reg && reg.payment_status === 'paid') return reply(200, { result: 'already_paid', registration_number: reg.registration_number });
+      if (reg && ['paid', 'free', 'complimentary'].includes(reg.payment_status)) return reply(200, { result: 'already_registered', registration_number: reg.registration_number, status: reg.payment_status });
       if (!reg) {
         state.counter++;
         reg = { id: 'reg-' + state.counter, event_id: body.p_item_type === 'event' ? body.p_item_id : null, edition_id: body.p_item_type === 'edition' ? body.p_item_id : null, full_name: body.p_full_name, email: body.p_email, phone: body.p_phone, institution: body.p_institution, department: body.p_department, reason: body.p_reason, registration_number: 'LRCT-' + String(state.counter).padStart(3, '0'), created_at: new Date().toISOString() };
         state.registrations.unshift(reg);
       }
+      reg.answers = body.p_answers; reg.phone = body.p_phone; reg.institution = body.p_institution;
+      if (body.p_amount_kobo === 0 && body.p_reference === null) { Object.assign(reg, { payment_status: 'free', payment_reference: null, amount_kobo: 0 }); return reply(200, { result: 'confirmed', registration_id: reg.id, registration_number: reg.registration_number, status: 'free' }); }
       Object.assign(reg, { payment_status: 'pending', payment_reference: body.p_reference, amount_kobo: body.p_amount_kobo });
       state.tx.push({ reference: body.p_reference, reg });
       return reply(200, { result: 'started', registration_id: reg.id, registration_number: reg.registration_number, reference: body.p_reference });
@@ -109,11 +113,11 @@ const server = http.createServer(async (req, res) => {
 const SUPABASE_STUB = `
 window.supabase={createClient:function(){
   function q(table){const f={filters:[],order:null,count:false,rng:null};
-    const b={select(c,o){f.count=!!(o&&o.count);return b},eq(k,v){f.filters.push([k,v]);return b},order(){return b},limit(){return b},range(a,z){f.rng=[a,z];return b},
-      then(res,rej){return fetch('/__table/'+table).then(r=>r.json()).then(rows=>{rows=rows.filter(r=>f.filters.every(([k,v])=>r[k]===v));const total=rows.length;if(f.rng)rows=rows.slice(f.rng[0],f.rng[1]+1);return {data:rows,error:null,count:total}}).then(res,rej)}};
+    const b={select(c,o){f.count=!!(o&&o.count);return b},eq(k,v){f.filters.push([k,v]);return b},order(){return b},limit(){return b},maybeSingle(){f.one=true;return b},range(a,z){f.rng=[a,z];return b},
+      then(res,rej){return fetch('/__table/'+table).then(r=>r.json()).then(rows=>{rows=rows.filter(r=>f.filters.every(([k,v])=>r[k]===v));const total=rows.length;if(f.rng)rows=rows.slice(f.rng[0],f.rng[1]+1);return f.one?{data:rows[0]||null,error:null}:{data:rows,error:null,count:total}}).then(res,rej)}};
     return b}
   return {from:q,rpc:async()=>({data:true,error:null}),
-    auth:{getSession:async()=>({data:{session:{user:{email:'gift@example.com'}}}}),onAuthStateChange(){},signOut:async()=>({}),signInWithPassword:async()=>({data:{user:{email:'gift@example.com'}},error:null})},
+    auth:{getSession:async()=>({data:{session:{user:{id:'u-gift',email:'gift@example.com'}}}}),onAuthStateChange(){},signOut:async()=>({}),signInWithPassword:async()=>({data:{user:{id:'u-gift',email:'gift@example.com'}},error:null})},
     storage:{from:()=>({list:async()=>({data:[],error:null}),getPublicUrl:()=>({data:{publicUrl:''}})})}}}};`;
 
 let failures = 0;
@@ -209,6 +213,55 @@ const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!
   const bad = await realFetch('http://localhost:4173/api/paystack-webhook', { method: 'POST', body: '{}' });
   ok(bad.status === 401, 'Webhook: unsigned request over HTTP is rejected (401)');
 
+
+  /* ---------- 2b. Stage 2: programmes with their own pricing mode, form, deadline ---------- */
+  const FREE_ID = 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee', FIXED_ID = 'cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee', PAST_ID = 'dddddddd-bbbb-4ccc-8ddd-eeeeeeeeeeee', OFF_ID = 'eeeeeeee-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const base = { event_date: null, venue: '', theme: '', description: '', flyer_url: null, registration_type: 'built_in', registration_open: true, status: 'published', registration_url: null, registration_prefix: 'LRCT' };
+  state.events.push(
+    Object.assign({}, base, { id: FREE_ID, title: 'Free Webinar', slug: 'free-webinar', pricing_mode: 'free', min_amount_ngn: null, form_config: { builtin: { phone: { show: true, required: false }, institution: { show: false }, department: { show: false } },
+      fields: [{ key: 'year', label: '<b>Year</b> of study<img src=x onerror="window.__xss=1">', type: 'select', required: true, options: ['100L', '200L<script>window.__xss=2</script>'] }, { key: 'consent', label: 'I agree to be photographed', type: 'checkbox', required: true }, { key: 'diet', label: 'Dietary needs', type: 'text' }] } }),
+    Object.assign({}, base, { id: FIXED_ID, title: 'Fixed Price Workshop', slug: 'fixed-workshop', pricing_mode: 'fixed', min_amount_ngn: 5000, form_config: {} }),
+    Object.assign({}, base, { id: PAST_ID, title: 'Past Deadline Event', slug: 'past-deadline', pricing_mode: 'minimum', min_amount_ngn: 1500, registration_deadline: new Date(Date.now() - 86400000).toISOString() }),
+    Object.assign({}, base, { id: OFF_ID, title: 'Switched Off Event', slug: 'switched-off', registration_open: false }));
+  page = await newPage({ width: 1280, height: 900 });
+  await page.goto('http://localhost:4173/'); await page.waitForSelector('#campusRegisterBtn');
+  await page.evaluate((id) => window.openRegistration('event', id), FREE_ID); await page.waitForSelector('#payRegisterModal.open');
+  const opts = await page.locator('#payRegForm select[name=programme] option').allInnerTexts();
+  ok(opts.includes('Free Webinar') && opts.includes('Fixed Price Workshop') && !opts.includes('Past Deadline Event') && !opts.includes('Switched Off Event'), 'Stage 2: programmes past their deadline or switched off are not offered (' + opts.join(' | ') + ')');
+  ok(await page.locator('#payRegForm select[name=programme]').inputValue() === 'event:' + FREE_ID, 'Stage 2: the chosen programme is preselected');
+  const f = page.locator('#payRegForm');
+  ok(await f.locator('[name=institution]').count() === 0 && await f.locator('[name=department]').count() === 0, 'Stage 2: hidden standard fields are not shown');
+  ok((await f.locator('label', { has: page.locator('[name=phone]') }).innerText()).includes('(optional)'), 'Stage 2: an optional phone field says so');
+  ok(!(await page.locator('#payRegAmountLabel').isVisible()), 'Stage 2: free programme shows no amount box');
+  ok((await page.locator('#payRegSubmit').innerText()) === 'Complete registration' && (await page.locator('#payRegNote').innerText()).includes('free'), 'Stage 2: free programme button says "Complete registration" and explains no payment is needed');
+  ok(await page.evaluate(() => window.__xss === undefined) && await f.locator('b, img, script').count() === 0, 'Stage 2: a malicious question label or option is shown as plain text and runs nothing');
+  ok((await f.locator('[name=a_year] option').allInnerTexts()).includes('200L<script>window.__xss=2</script>'), 'Stage 2: the dropdown lists the choices literally');
+  ok(await f.evaluate((el) => !el.checkValidity()), 'Stage 2: required custom questions block submission in the browser');
+  await page.fill('#payRegForm input[name=full_name]', 'Free Fred'); await page.fill('#payRegForm input[name=email]', 'fred@example.com');
+  await page.selectOption('#payRegForm select[name=programme]', 'event:' + FIXED_ID); await page.selectOption('#payRegForm select[name=programme]', 'event:' + FREE_ID);
+  ok(await f.locator('[name=full_name]').inputValue() === 'Free Fred', 'Stage 2: typed name and email survive switching programme');
+  await f.locator('[name=a_year]').selectOption('200L<script>window.__xss=2</script>'); await f.locator('[name=a_diet]').fill('Vegetarian');
+  ok(await f.evaluate((el) => !el.checkValidity()), 'Stage 2: an unticked required checkbox still blocks submission');
+  await f.locator('[name=a_consent]').check(); const txBefore = state.tx.length;
+  await page.locator('#payRegSubmit').click(); await page.waitForSelector('#payRegDone', { state: 'visible', timeout: 8000 });
+  const done = await page.locator('#payRegDoneText').innerText(); const fred = state.registrations.find((r) => r.email === 'fred@example.com');
+  ok(done.includes(fred.registration_number) && done.includes('Free Webinar'), 'Stage 2: free registration shows "You are registered" with the registration number (' + fred.registration_number + ')');
+  ok(fred.payment_status === 'free' && fred.amount_kobo === 0 && state.tx.length === txBefore, 'Stage 2: free registration is confirmed with no payment attempt');
+  ok(fred.answers.year === '200L<script>window.__xss=2</script>' && fred.answers.consent === true && fred.answers.diet === 'Vegetarian', 'Stage 2: custom answers were saved with the registration');
+  await page.screenshot({ path: SHOTS + '/06-free-registered.png' });
+  await page.evaluate((id) => window.openRegistration('event', id), FREE_ID);
+  await page.fill('#payRegForm input[name=full_name]', 'Free Fred'); await page.fill('#payRegForm input[name=email]', 'FRED@example.com'); await page.locator('#payRegForm [name=a_year]').selectOption('100L'); await page.locator('#payRegForm [name=a_consent]').check();
+  await page.locator('#payRegSubmit').click(); await page.waitForFunction(() => document.getElementById('payRegNote').textContent.includes('already registered'));
+  ok(true, 'Stage 2: registering the same email twice is refused with their number');
+
+  await page.evaluate((id) => window.openRegistration('event', id), FIXED_ID);
+  ok(!(await page.locator('#payRegAmountLabel').isVisible()) && (await page.locator('#payRegFixed').innerText()).includes('₦5,000'), 'Stage 2: fixed-price programme shows the fee and no amount box');
+  ok(!(await page.locator('#payRegForm input[name=amount_ngn]').evaluate((e) => e.required)), 'Stage 2: the hidden amount box can no longer block the form');
+  await page.fill('#payRegForm input[name=full_name]', 'Fixed Fola'); await page.fill('#payRegForm input[name=email]', 'fola@example.com'); await page.fill('#payRegForm input[name=phone]', '08012345678');
+  await Promise.all([page.waitForURL(/payment-complete\.html/), page.locator('#payRegSubmit').click()]); await page.waitForSelector('#pending:not(.hidden), #paid:not(.hidden)', { timeout: 8000 });
+  ok(state.registrations.find((r) => r.email === 'fola@example.com').amount_kobo === 500000, 'Stage 2: fixed price charged by the server as ₦5,000 although the browser sent no amount');
+  state.events.splice(state.events.findIndex((e) => e.id === FREE_ID), 4);   // back to the original single Campus Tour for the admin checks below
+
   /* ---------- 3. Admin dashboard ---------- */
   state.registrations.push({ id: 'legacy-1', event_id: null, edition_id: null, full_name: 'Legacy Person', email: 'old@example.com', phone: '0800', institution: '', department: '', reason: '', created_at: '2026-02-01T00:00:00Z' });
   page = await newPage({ width: 1280, height: 900 });
@@ -219,7 +272,8 @@ const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!
   const rowsText = await page.locator('#regBody').innerText();
   ok(rowsText.includes('LRCT-001') && rowsText.includes('LRCT-002') && rowsText.includes('Ada Obi') && rowsText.includes('Tunde Bello'), 'Admin: shows registration IDs and attendees');
   ok(rowsText.includes('₦2,500'), 'Admin: shows payment amount');
-  ok((await page.locator('#regBody .status.yes').count()) === 2, 'Admin: both paid registrations flagged Paid');
+  ok((await page.locator('#regBody .status.yes').count()) === 4, 'Admin: the three paid registrations and the free one are flagged as confirmed (green)');
+  ok((await page.locator('#regBody .status.yes', { hasText: /^Paid$/ }).count()) === 3 && (await page.locator('#regBody .status.yes', { hasText: 'Free (confirmed)' }).count()) === 1, 'Admin: statuses read Paid x3 and Free (confirmed) x1');
   ok(rowsText.includes('No payment'), 'Admin: older registrations without payment data are still listed');
   await page.screenshot({ path: SHOTS + '/06-admin-registrations.png' });
   await page.fill('#regSearch', 'tunde');
@@ -229,7 +283,10 @@ const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!
   await page.fill('#regSearch', ''); await page.selectOption('#regStatus', 'none');
   ok((await page.locator('#regBody tr[id^=det-]').count()) === 1, 'Admin: status filter "No payment record" works');
   await page.selectOption('#regStatus', 'paid');
-  ok((await page.locator('#regBody tr[id^=det-]').count()) === 2, 'Admin: status filter "Paid" works');
+  ok((await page.locator('#regBody tr[id^=det-]').count()) === 3, 'Admin: status filter "Paid" works (3 paid)');
+  await page.selectOption('#regStatus', 'free');
+  ok((await page.locator('#regBody tr[id^=det-]').count()) === 1, 'Admin: status filter "Free (confirmed)" works');
+  await page.selectOption('#regStatus', 'paid');
   await page.locator('[data-detail]').first().click();
   ok((await page.locator('#regBody tr:not(.hidden) dl').count()) >= 1, 'Admin: Details row expands');
   await page.screenshot({ path: SHOTS + '/07-admin-details.png' });
@@ -249,7 +306,7 @@ const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!
   ok(state.registrations.find((r) => r.id === 'p9').payment_status === 'paid', 'Admin: "Verify" button confirms a pending payment with Paystack');
   await page.locator('[data-view=events]').click(); await page.waitForSelector('#itemForm');
   const labels = await page.locator('#itemForm').innerText();
-  ok(labels.includes('Registration ID prefix') && labels.includes('Minimum payment') && labels.includes('Theme'), 'Admin: events form has the new Theme / prefix / minimum payment fields');
+  ok(labels.includes('Registration ID prefix') && labels.includes('Amount (₦)') && labels.includes('How attendees pay') && labels.includes('Maximum attendees') && labels.includes('Theme'), 'Admin: events form has the new Theme / prefix / minimum payment fields');
   await page.screenshot({ path: SHOTS + '/08-admin-events-form.png' });
 
   const pageErrors = page.errors;

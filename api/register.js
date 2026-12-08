@@ -1,23 +1,23 @@
 'use strict';
 /*
  * POST /api/register
- * 1. Validates the form.
- * 2. Reads the event's rules from Supabase (published? registration open? minimum amount?).
- * 3. Creates the registration (the database issues the unique LRCT-### number) + a unique payment reference.
- * 4. Initialises a Paystack transaction (server-to-server) and returns the secure Paystack checkout link.
+ * 1. Validates the basics (programme, name, email).
+ * 2. Reads the programme's rules from Supabase: published? open? deadline? pricing mode and amount? form fields?
+ *    Everything about price, fields and what is required comes from the database - never from the browser.
+ * 3. Validates the rest of the form against that programme's own form settings.
+ * 4. Registers the attendee (the database issues the unique ID such as LRCT-001, checks capacity and duplicates).
+ *      free programme   -> confirmed immediately, no payment
+ *      fixed / minimum  -> initialises a Paystack transaction (server-to-server) and returns the secure checkout link
  */
 const {
   UUID_RE, readEnv, send, supabaseGet, supabaseRpc, paystackRequest,
   makeReference, getSiteUrl, readJson, sameOrigin
 } = require('./_lib/common');
+const { resolveForm, validateSubmission, clean } = require('./_lib/form');
 
-const DEFAULT_MIN_NGN = 1500;
+const DEFAULT_MIN_NGN = 1500;   // used when an amount has not been set for a programme
 const MAX_NGN = 1000000;
 const EMAIL_RE = /^[^\s@<>()"',;:]+@[^\s@<>()"',;:]+\.[^\s@<>()"',;:]{2,}$/;
-
-function clean(v, max) {
-  return String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
-}
 
 module.exports = async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -42,60 +42,77 @@ module.exports = async function handler(req, res) {
   const itemId = String(body.item_id || '');
   const fullName = clean(body.full_name, 120);
   const email = clean(body.email, 254).toLowerCase();
-  const phone = clean(body.phone, 25);
-  const institution = clean(body.institution, 200);
-  const department = clean(body.department, 200);
-  const reason = clean(body.reason, 1000);
-  const amountNgn = Number(body.amount_ngn);
 
   if (itemType !== 'event' && itemType !== 'edition') return send(res, 400, { ok: false, error: 'invalid_item', message: 'Please choose a programme.' });
   if (!UUID_RE.test(itemId)) return send(res, 400, { ok: false, error: 'invalid_item', message: 'Please choose a programme.' });
   if (fullName.length < 2) return send(res, 400, { ok: false, error: 'invalid_name', message: 'Please enter your full name.' });
   if (!EMAIL_RE.test(email)) return send(res, 400, { ok: false, error: 'invalid_email', message: 'Please enter a valid email address.' });
-  if (!/^[0-9+()\-\s]{7,25}$/.test(phone)) return send(res, 400, { ok: false, error: 'invalid_phone', message: 'Please enter a valid phone number.' });
-  if (!Number.isFinite(amountNgn)) return send(res, 400, { ok: false, error: 'invalid_amount', message: 'Please enter the amount you would like to pay.' });
 
   try {
     // The rules come from the database, never from the browser.
     const table = itemType === 'event' ? 'events' : 'editions';
-    const rows = await supabaseGet(env, table + '?id=eq.' + itemId + '&select=id,title,status,registration_type,registration_open,min_amount_ngn');
+    const rows = await supabaseGet(env, table + '?id=eq.' + itemId + '&select=id,title,status,registration_type,registration_open,min_amount_ngn,pricing_mode,registration_deadline,capacity,form_config');
     const item = Array.isArray(rows) ? rows[0] : null;
     if (!item || item.status !== 'published' || item.registration_type !== 'built_in' || !item.registration_open) {
       return send(res, 409, { ok: false, error: 'registration_closed', message: 'Registration for this programme is not open at the moment.' });
     }
+    if (item.registration_deadline && Date.now() > Date.parse(item.registration_deadline)) {
+      return send(res, 409, { ok: false, error: 'registration_closed', message: 'Registration for this programme has closed.' });
+    }
 
-    const minNgn = Number.isFinite(Number(item.min_amount_ngn)) && Number(item.min_amount_ngn) > 0 ? Number(item.min_amount_ngn) : DEFAULT_MIN_NGN;
-    if (amountNgn < minNgn) {
-      return send(res, 400, { ok: false, error: 'amount_too_low', message: 'The minimum payment is ₦' + minNgn.toLocaleString('en-NG') + '.' });
+    // The rest of the form is checked against THIS programme's form settings.
+    const checked = validateSubmission(resolveForm(item.form_config), body);
+    if (checked.error) return send(res, 400, { ok: false, error: checked.error.code, message: checked.error.message });
+
+    // What the attendee pays is decided here, from the database value and the programme's pricing mode.
+    const mode = item.pricing_mode === 'fixed' || item.pricing_mode === 'free' ? item.pricing_mode : 'minimum';
+    const unitNgn = Number.isFinite(Number(item.min_amount_ngn)) && Number(item.min_amount_ngn) > 0 ? Number(item.min_amount_ngn) : DEFAULT_MIN_NGN;
+    let amountNgn = 0;
+    if (mode === 'fixed') {
+      amountNgn = unitNgn;
+    } else if (mode === 'minimum') {
+      amountNgn = Number(body.amount_ngn);
+      if (!Number.isFinite(amountNgn)) return send(res, 400, { ok: false, error: 'invalid_amount', message: 'Please enter the amount you would like to pay.' });
+      if (amountNgn < unitNgn) return send(res, 400, { ok: false, error: 'amount_too_low', message: 'The minimum payment is ₦' + unitNgn.toLocaleString('en-NG') + '.' });
     }
     if (amountNgn > MAX_NGN) {
       return send(res, 400, { ok: false, error: 'amount_too_high', message: 'The maximum online payment is ₦' + MAX_NGN.toLocaleString('en-NG') + '.' });
     }
     const amountKobo = Math.round(amountNgn * 100);
-    const reference = makeReference();
+    const reference = mode === 'free' ? null : makeReference();
 
-    const started = await supabaseRpc(env, 'start_registration', {
+    const started = await supabaseRpc(env, 'begin_registration', {
       p_item_type: itemType,
       p_item_id: itemId,
       p_full_name: fullName,
       p_email: email,
-      p_phone: phone,
-      p_institution: institution,
-      p_department: department,
-      p_reason: reason,
+      p_phone: checked.values.phone,
+      p_institution: checked.values.institution,
+      p_department: checked.values.department,
+      p_reason: checked.values.reason,
+      p_answers: checked.answers,
       p_amount_kobo: amountKobo,
       p_reference: reference
     });
 
-    if (started && started.result === 'already_paid') {
+    if (started && started.result === 'already_registered') {
       return send(res, 409, {
         ok: false,
         error: 'already_registered',
         registration_number: started.registration_number,
-        message: 'This email address is already registered and paid for this programme. Your registration number is ' + started.registration_number + '.'
+        message: 'This email address is already registered for this programme. Your registration number is ' + started.registration_number + '.'
       });
     }
-    if (!started || started.result !== 'started') throw new Error('Unexpected start_registration result');
+    if (started && started.result === 'closed') {
+      return send(res, 409, { ok: false, error: 'registration_closed', message: started.reason === 'deadline' ? 'Registration for this programme has closed.' : 'Registration for this programme is not open at the moment.' });
+    }
+    if (started && started.result === 'full') {
+      return send(res, 409, { ok: false, error: 'full', message: 'All places for this programme have been taken.' });
+    }
+    if (started && started.result === 'confirmed') {
+      return send(res, 200, { ok: true, confirmed: true, registration_number: started.registration_number, programme: item.title });
+    }
+    if (!started || started.result !== 'started') throw new Error('Unexpected begin_registration result');
 
     const site = getSiteUrl(req, env);
     const init = await paystackRequest(env, 'POST', '/transaction/initialize', {
