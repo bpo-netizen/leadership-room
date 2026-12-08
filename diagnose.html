@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Sign-in check</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:18px;max-width:640px;background:#f6f7fb;color:#111}h1{font-size:22px;margin:0 0 4px}input,button{font:inherit;padding:12px;border-radius:10px;border:1px solid #ccd;width:100%;box-sizing:border-box;margin:6px 0}button{background:#0b0b2b;color:#fff;border:0;font-weight:600}pre{background:#fff;border:1px solid #dde;border-radius:10px;padding:12px;white-space:pre-wrap;word-break:break-word;font-size:14px}.ok{color:#0a7a2f}.bad{color:#b00020;font-weight:700}small{color:#555}</style></head>
+<body>
+<h1>Leadership Room — sign-in check</h1>
+<small>This page only reports what happens. It never shows or stores your password. Delete it from GitHub when done.</small>
+<pre id="out">Starting…</pre>
+<form id="f" autocomplete="off"><input id="email" type="email" placeholder="Admin email" required><input id="pw" type="password" placeholder="Password" required><button id="go" type="submit">Test sign-in</button></form>
+<script>window.__errs=[];window.addEventListener('error',function(e){window.__errs.push(e.message||'script error')});window.addEventListener('unhandledrejection',function(e){window.__errs.push('promise: '+(e.reason&&e.reason.message||e.reason))});</script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="../supabase-config.js"></script>
+<script>
+var out=document.getElementById('out'),lines=[];
+function log(t,c){lines.push('<span class="'+(c||'')+'">'+String(t).replace(/</g,'&lt;')+'</span>');out.innerHTML=lines.join('\n');}
+var URL_=window.LEADERSHIP_SUPABASE_URL,KEY=window.LEADERSHIP_SUPABASE_PUBLISHABLE_KEY;
+log('1. Supabase library loaded: '+(window.supabase&&window.supabase.createClient?'YES':'NO — the dashboard cannot work (blocked by browser, ad blocker or network)'),window.supabase&&window.supabase.createClient?'ok':'bad');
+log('2. Site settings found: '+(URL_&&KEY?'YES  ('+URL_.replace('https://','').split('.')[0]+', key starts '+String(KEY).slice(0,14)+'…)':'NO — supabase-config.js is missing or empty'),URL_&&KEY?'ok':'bad');
+(async function(){
+  try{var r=await fetch(URL_+'/auth/v1/health',{headers:{apikey:KEY}});var t=await r.text();log('3. Can this browser reach Supabase? HTTP '+r.status+(r.ok?' — YES':' — '+t.slice(0,160)),r.ok?'ok':'bad');}
+  catch(e){log('3. Can this browser reach Supabase? NO — '+e.message+' (network, VPN, firewall or blocker)','bad');}
+  try{var a=await fetch('./admin.js',{cache:'no-store'});var s=await a.text();log('4. Dashboard file on the site: HTTP '+a.status+', '+s.length+' bytes, '+(s.indexOf('builderRead')>-1?'newest version (Stage 2)':s.indexOf('loadMe')>-1?'Stage 1 version':'original version'),a.ok?'ok':'bad');}
+  catch(e){log('4. Dashboard file: could not load — '+e.message,'bad');}
+  log('5. Page errors so far: '+(window.__errs.length?window.__errs.join(' | '):'none'),window.__errs.length?'bad':'ok');
+  log('\nNow type your email and password below and press Test sign-in.');
+})();
+document.getElementById('f').addEventListener('submit',async function(e){
+  e.preventDefault();var btn=document.getElementById('go');btn.disabled=true;
+  try{
+    var db=window.supabase.createClient(URL_,KEY,{auth:{persistSession:false}});
+    log('\n6. Signing in…');
+    var res=await db.auth.signInWithPassword({email:document.getElementById('email').value.trim(),password:document.getElementById('pw').value});
+    if(res.error){log('6. Supabase said NO: "'+res.error.message+'"  (status '+(res.error.status||'?')+', code '+(res.error.code||'?')+')','bad');}
+    else{
+      log('6. Sign-in WORKED for '+res.data.user.email,'ok');
+      var q=await db.from('admin_users').select('role,scope_all,email').eq('user_id',res.data.user.id).maybeSingle();
+      if(q.error)log('7. Reading your admin role FAILED: '+q.error.message+(q.error.code?' ('+q.error.code+')':''),'bad');
+      else if(!q.data)log('7. Signed in, but you are NOT in the administrator list (admin_users has no row for you).','bad');
+      else log('7. Your role: '+q.data.role+' — everything needed to enter the dashboard is working.','ok');
+    }
+  }catch(err){log('6. The sign-in could not even be sent: '+err.message,'bad');}
+  log('Page errors: '+(window.__errs.length?window.__errs.join(' | '):'none'),window.__errs.length?'bad':'ok');
+  btn.disabled=false;
+});
+</script></body></html>
