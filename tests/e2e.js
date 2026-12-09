@@ -33,6 +33,13 @@ function fakeSupabaseAndPaystack() {
     url = String(url);
     const body = opts.body ? JSON.parse(opts.body) : undefined;
     const reply = (status, json) => ({ ok: status < 300, status, text: async () => JSON.stringify(json) });
+    const CONF = ['paid', 'free', 'complimentary'];
+    const withTicket = (r) => { if (r && CONF.includes(r.payment_status) && !r.ticket_code) r.ticket_code = require('crypto').randomBytes(16).toString('hex'); return r; };
+    if (url.startsWith('https://fake.supabase.co/rest/v1/payment_transactions?')) { const ref = decodeURIComponent(/reference=eq\.([^&]+)/.exec(url)[1]); const t = state.tx.find((x) => x.reference === ref); return reply(200, t ? [{ registration_id: t.reg.id }] : []); }
+    if (url.startsWith('https://fake.supabase.co/rest/v1/registrations?id=eq.')) { const id = /id=eq\.([^&]+)/.exec(url)[1]; const r = withTicket(state.registrations.find((x) => x.id === id)); return reply(200, r ? [{ ticket_code: r.ticket_code || null, email_status: r.email_status || null }] : []); }
+    if (url.startsWith('https://fake.supabase.co/rest/v1/registrations?ticket_code=eq.')) { const code = /ticket_code=eq\.([^&]+)/.exec(url)[1]; const r = state.registrations.find((x) => withTicket(x) && x.ticket_code === code && CONF.includes(x.payment_status)); return reply(200, r ? [{ registration_number: r.registration_number, full_name: r.full_name, payment_status: r.payment_status, event_id: r.event_id || null, edition_id: r.edition_id || null }] : []); }
+    if (url.endsWith('/rpc/claim_ticket_email')) return reply(200, null);
+    if (url.endsWith('/rpc/record_ticket_email')) return reply(200, null);
     if (url.startsWith('https://fake.supabase.co/rest/v1/events?')) return reply(200, state.events.filter((e) => url.includes(e.id)));
     if (url.endsWith('/rpc/begin_registration')) {
       const email = body.p_email.toLowerCase();
@@ -74,7 +81,10 @@ fakeSupabaseAndPaystack();
 const handlers = {
   '/api/register': require('../api/register.js'),
   '/api/verify-payment': require('../api/verify-payment.js'),
-  '/api/paystack-webhook': require('../api/paystack-webhook.js')
+  '/api/paystack-webhook': require('../api/paystack-webhook.js'),
+  '/api/ticket': require('../api/ticket.js'),
+  '/api/ticket-qr': require('../api/ticket-qr.js'),
+  '/api/find-ticket': require('../api/find-ticket.js')
 };
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.jpg': 'image/jpeg', '.css': 'text/css' };
 
@@ -248,6 +258,31 @@ const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!
   ok(done.includes(fred.registration_number) && done.includes('Free Webinar'), 'Stage 2: free registration shows "You are registered" with the registration number (' + fred.registration_number + ')');
   ok(fred.payment_status === 'free' && fred.amount_kobo === 0 && state.tx.length === txBefore, 'Stage 2: free registration is confirmed with no payment attempt');
   ok(fred.answers.year === '200L<script>window.__xss=2</script>' && fred.answers.consent === true && fred.answers.diet === 'Vegetarian', 'Stage 2: custom answers were saved with the registration');
+
+  /* Stage 3: the free-registration confirmation offers the ticket */
+  const tkBtn = page.locator('#payRegTicket');
+  ok(await tkBtn.isVisible() && /\/ticket\.html\?t=[0-9a-f]{32}$/.test(await tkBtn.getAttribute('href')), 'Stage 3: the free-registration confirmation shows a "View my ticket" button');
+  ok((await page.locator('#payRegDoneText').innerText()).includes('QR code') && !(await page.locator('#payRegDoneText').innerText()).includes('emailed'), 'Stage 3: and does not claim an email was sent when none was');
+  const ticketHref = await tkBtn.getAttribute('href'); const tp = await page.context().newPage(); await tp.setViewportSize({ width: 390, height: 844 });
+  await tp.goto(ticketHref); await tp.waitForSelector('#ticket:not(.hidden)', { timeout: 8000 });
+  ok((await tp.locator('#regNo').innerText()) === fred.registration_number && (await tp.locator('#fName').innerText()) === 'Free Fred' && (await tp.locator('#fProg').innerText()) === 'Free Webinar' && (await tp.locator('#fStatus').innerText()) === 'Free', 'Stage 3: the ticket page shows the registration number, name, programme and status');
+  await tp.waitForFunction(() => { const i = document.getElementById('qr'); return i.complete && i.naturalWidth > 0; });
+  const png = await (await tp.request.get(new URL('/api/ticket-qr?t=' + fred.ticket_code, ticketHref).href)).body();
+  const { PNG } = require('pngjs'); const jsQR = require('jsqr'); const dec = PNG.sync.read(png); const q = jsQR(new Uint8ClampedArray(dec.data), dec.width, dec.height);
+  ok(q && q.data === ticketHref, 'Stage 3: the QR code on the ticket decodes to the ticket link (' + (q && q.data) + ')');
+  ok(await tp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Stage 3: the ticket page fits a phone screen');
+  ok((await tp.getAttribute('#dl', 'href')).endsWith('&download=1') && !(await tp.locator('#ticket').innerText()).includes('fred@example.com'), 'Stage 3: a download link exists and the page never shows the email address');
+  await tp.screenshot({ path: SHOTS + '/07-ticket-mobile.png', fullPage: true });
+  await tp.goto('http://localhost:4173/ticket.html?t=' + '0'.repeat(32)); await tp.waitForSelector('#findBox:not(.hidden)');
+  ok((await tp.locator('#findTitle').innerText()).toLowerCase().includes('could not find'), 'Stage 3: an unknown ticket link says so and offers "find my ticket"');
+  await tp.goto('http://localhost:4173/ticket.html'); await tp.waitForSelector('#findBox:not(.hidden)');
+  await tp.fill('#findForm [name=email]', 'fred@example.com'); await tp.fill('#findForm [name=registration_number]', fred.registration_number); await tp.click('#findBtn');
+  await tp.waitForFunction(() => /not available|contact the team/i.test(document.getElementById('findMsg').textContent));
+  ok((await tp.locator('#findMsg').innerText()).includes('elevatesummit001@gmail.com') && (await tp.locator('#findMsg').getAttribute('class')).includes('err'), 'Stage 3: when email is not set up, "find my ticket" says so and gives the team contact');
+  await tp.route('**/api/find-ticket', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, message: 'If those details match a confirmed registration, we have emailed the ticket to that address. Please check your inbox and spam folder.' }) }));
+  await tp.click('#findBtn'); await tp.waitForFunction(() => /we have emailed the ticket/.test(document.getElementById('findMsg').textContent));
+  ok((await tp.locator('#findMsg').getAttribute('class')).includes('good'), 'Stage 3: the "find my ticket" success message is shown in a success style');
+  await tp.close();
   await page.screenshot({ path: SHOTS + '/06-free-registered.png' });
   await page.evaluate((id) => window.openRegistration('event', id), FREE_ID);
   await page.fill('#payRegForm input[name=full_name]', 'Free Fred'); await page.fill('#payRegForm input[name=email]', 'FRED@example.com'); await page.locator('#payRegForm [name=a_year]').selectOption('100L'); await page.locator('#payRegForm [name=a_consent]').check();
@@ -259,6 +294,12 @@ const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!
   ok(!(await page.locator('#payRegForm input[name=amount_ngn]').evaluate((e) => e.required)), 'Stage 2: the hidden amount box can no longer block the form');
   await page.fill('#payRegForm input[name=full_name]', 'Fixed Fola'); await page.fill('#payRegForm input[name=email]', 'fola@example.com'); await page.fill('#payRegForm input[name=phone]', '08012345678');
   await Promise.all([page.waitForURL(/payment-complete\.html/), page.locator('#payRegSubmit').click()]); await page.waitForSelector('#pending:not(.hidden), #paid:not(.hidden)', { timeout: 8000 });
+
+  await page.waitForSelector('#paid:not(.hidden)', { timeout: 15000 });
+  const tb = page.locator('#ticketBtn'); ok(await tb.isVisible(), 'Stage 3: the "payment confirmed" page shows a "View my ticket" button');
+  ok((await page.locator('#paidNote').innerText()).includes('QR code') && !(await page.locator('#paidNote').innerText()).includes('emailed'), 'Stage 3: and says to save the ticket (no false claim of an email)');
+  await Promise.all([page.waitForURL(/ticket\.html\?t=/), tb.click()]); await page.waitForSelector('#ticket:not(.hidden)');
+  ok((await page.locator('#fStatus').innerText()) === 'Paid' && (await page.locator('#fProg').innerText()) === 'Fixed Price Workshop', 'Stage 3: a paid ticket opens from the payment page and shows Paid');
   ok(state.registrations.find((r) => r.email === 'fola@example.com').amount_kobo === 500000, 'Stage 2: fixed price charged by the server as ₦5,000 although the browser sent no amount');
   state.events.splice(state.events.findIndex((e) => e.id === FREE_ID), 4);   // back to the original single Campus Tour for the admin checks below
 

@@ -7,7 +7,8 @@
  *  - For a signed "charge.success" event we ask Paystack to verify the transaction again
  *    before anything is saved (defence in depth), then record it once in Supabase.
  */
-const { readEnv, send, readRawBody, verifyPaystackSignature, verifyAndRecord, REFERENCE_RE } = require('./_lib/common');
+const { readEnv, send, readRawBody, verifyPaystackSignature, verifyAndRecord, REFERENCE_RE, getSiteUrl } = require('./_lib/common');
+const { deliverByReference } = require('./_lib/mail');
 
 async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -40,6 +41,8 @@ async function handler(req, res) {
 
   try {
     const s = await verifyAndRecord(env, reference);
+    // Email the ticket for a confirmed payment. This can never fail the webhook (it records its own problems).
+    if (s.transaction_status === 'paid' || s.transaction_status === 'duplicate_paid') await deliverByReference(env, reference, { site: getSiteUrl(req, env) });
     return send(res, 200, { ok: true, result: s.result });
   } catch (err) {
     console.error('Webhook processing error:', err && err.message);

@@ -6,8 +6,9 @@
  * records the result in Supabase, and returns only non-sensitive details.
  */
 const {
-  UUID_RE, REFERENCE_RE, readEnv, send, supabaseGet, verifyAndRecord
+  UUID_RE, REFERENCE_RE, readEnv, send, supabaseGet, verifyAndRecord, getSiteUrl
 } = require('./_lib/common');
+const { deliverByReference, ticketInfoFor } = require('./_lib/mail');
 
 function getReference(req) {
   if (req.query && req.query.reference) return String(req.query.reference);
@@ -50,9 +51,19 @@ module.exports = async function handler(req, res) {
       } catch (_) { /* the title is optional */ }
     }
 
+    // A confirmed payment gets its ticket emailed once (the database prevents a double send). Never blocks the page.
+    let ticketUrl = null; let emailed = false;
+    if (status === 'paid') {
+      const site = getSiteUrl(req, env);
+      const d = await deliverByReference(env, reference, { site });
+      if (d.registration_id) { const t = await ticketInfoFor(env, d.registration_id, site); ticketUrl = t.url; emailed = t.emailed; }
+    }
+
     return send(res, 200, {
       ok: true,
       status,
+      ticket_url: ticketUrl,
+      emailed,
       registration_number: s.registration_number || null,
       full_name: s.full_name || null,
       amount_ngn: Number.isFinite(Number(s.amount_kobo)) ? Number(s.amount_kobo) / 100 : null,

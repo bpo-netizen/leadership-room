@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#f6f7fb">
+<title>Your ticket — Leadership Room</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--paper:#ffffff;--ink:#080b32;--navy:#080b32;--red:#e51c24;--muted:#626579;--line:#e7e7ec;--lime:#ffcc00;--ok:#17683a}
+*{box-sizing:border-box}body{margin:0;background:#f4f6fb;color:var(--ink);font-family:'DM Sans',sans-serif;-webkit-font-smoothing:antialiased;min-height:100vh;display:flex;flex-direction:column}
+a{color:inherit;text-decoration:none}
+.bar{padding:16px 4vw;background:rgba(246,247,251,.82);border-bottom:1px solid rgba(16,27,54,.07)}
+.brand{display:inline-flex;align-items:center;gap:11px;font-weight:800;letter-spacing:-.05em;font-size:17px}
+.brand-mark{width:34px;height:34px;border-radius:11px;background:var(--navy);color:#fff;display:grid;place-items:center;font-size:13px;letter-spacing:-.08em}
+.brand small{display:block;font-size:9px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);font-weight:600;margin-top:2px}
+main{flex:1;display:grid;place-items:center;padding:40px 4vw}
+.card{width:min(560px,100%);background:#fff;border:1px solid var(--line);border-radius:28px;padding:clamp(26px,5vw,44px);box-shadow:0 24px 70px #080b3210}
+.tag{font:500 10px 'DM Mono',monospace;letter-spacing:.14em;text-transform:uppercase;color:var(--navy)}
+h1{font:800 clamp(32px,6vw,46px)/1.02 'Manrope',sans-serif;letter-spacing:-.07em;margin:18px 0 14px}
+h1 em{font-style:normal;color:var(--red)}
+p{font-size:15px;line-height:1.7;color:var(--muted);margin:0 0 14px}
+.regno{margin:22px 0;padding:20px 22px;border-radius:18px;background:var(--navy);color:#fff}
+.regno span{display:block;font:10px 'DM Mono',monospace;letter-spacing:.14em;color:#cbd6ff;text-transform:uppercase}
+.regno b{display:block;font:800 clamp(34px,8vw,48px) 'Manrope',sans-serif;letter-spacing:-.05em;margin-top:6px;color:var(--lime)}
+dl{display:grid;grid-template-columns:auto 1fr;gap:8px 18px;margin:0 0 22px;font-size:13px}dt{color:var(--muted)}dd{margin:0;font-weight:700}
+.actions{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:8px}
+.button{display:inline-flex;align-items:center;gap:14px;background:var(--navy);color:#fff;padding:13px 18px;border-radius:999px;font:700 13px 'DM Sans',sans-serif;border:0;cursor:pointer;transition:transform .25s,box-shadow .25s}
+.button:hover{transform:translateY(-3px);box-shadow:0 12px 26px #e51c2435}
+.text-link{font-size:13px;font-weight:700;border-bottom:1px solid #aab3c7;padding:0 0 5px}
+.spinner{width:34px;height:34px;border:3px solid #e1e5f2;border-top-color:var(--red);border-radius:50%;animation:spin 1s linear infinite;margin-bottom:6px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.small{font-size:12px}.hidden{display:none!important}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+.qrbox{display:grid;place-items:center;margin:6px 0 18px}.qrbox img{width:min(300px,78vw);height:auto;border:1px solid var(--line);border-radius:18px;background:#fff;padding:6px}
+.badge{display:inline-block;padding:4px 10px;border-radius:999px;background:#e9f6ee;color:var(--ok);font:700 11px 'DM Sans',sans-serif;letter-spacing:.04em}
+form.find{display:grid;gap:12px;margin-top:6px}form.find label{font-size:13px;font-weight:700;display:grid;gap:6px}
+form.find input{padding:13px 14px;border:1px solid #d9d9e1;border-radius:12px;font:15px 'DM Sans',sans-serif;width:100%}
+.msg{font-size:14px;margin:4px 0 0}.msg.err{color:#a51d25;font-weight:600}.msg.good{color:var(--ok);font-weight:600}
+@media print{.bar,.actions,#findBox,.noprint{display:none!important}body{background:#fff}.card{box-shadow:none;border:0}}
+</style>
+</head>
+<body>
+<div class="bar"><a class="brand" href="/"><span class="brand-mark">LR.</span><span>LEADERSHIP ROOM<small>AN INITIATIVE OF ELEVATE</small></span></a></div>
+<main>
+  <section class="card" aria-live="polite">
+    <div id="loading"><div class="spinner" role="status" aria-label="Loading"></div><div class="tag">Leadership Room / Ticket</div><h1>Getting your <em>ticket…</em></h1></div>
+
+    <div id="ticket" class="hidden">
+      <div class="tag">Leadership Room / Your ticket</div>
+      <h1>You're in. <em>See you there.</em></h1>
+      <div class="regno"><span>Registration number</span><b id="regNo">—</b></div>
+      <div class="qrbox"><img id="qr" alt="Your ticket QR code. Show it at the entrance." width="300" height="300"></div>
+      <p class="small" style="text-align:center">Show this QR code at the entrance. You can also just tell us your registration number.</p>
+      <dl>
+        <dt>Name</dt><dd id="fName">—</dd>
+        <dt>Programme</dt><dd id="fProg">—</dd>
+        <dt id="dtDate">Date</dt><dd id="fDate">—</dd>
+        <dt id="dtVenue">Venue</dt><dd id="fVenue">—</dd>
+        <dt>Status</dt><dd><span class="badge" id="fStatus">—</span></dd>
+      </dl>
+      <div class="actions"><a class="button" id="dl" href="#">Save QR image <span>↓</span></a><button class="button" id="print" type="button">Print / save as PDF <span>↗</span></button></div>
+      <p class="small noprint" style="margin-top:18px">Keep this page's link private. Anyone with it can see your ticket.</p>
+    </div>
+
+    <div id="findBox" class="hidden">
+      <div class="tag">Leadership Room / Find my ticket</div>
+      <h1 id="findTitle">Find your <em>ticket.</em></h1>
+      <p id="findIntro">Enter the email address you registered with and your registration number (for example LRCT-012). We will email your ticket to you.</p>
+      <form class="find" id="findForm" novalidate>
+        <label>Email address<input name="email" type="email" required maxlength="254" autocomplete="email" placeholder="you@example.com"></label>
+        <label>Registration number<input name="registration_number" required maxlength="20" autocomplete="off" placeholder="LRCT-012" style="text-transform:uppercase"></label>
+        <div aria-hidden="true" style="position:absolute;left:-9999px;height:0;overflow:hidden"><label>Leave empty<input name="website" tabindex="-1" autocomplete="off"></label></div>
+        <button class="button" type="submit" id="findBtn">Email me my ticket <span>↗</span></button>
+        <p class="msg" id="findMsg"></p>
+      </form>
+    </div>
+  </section>
+</main>
+<script>
+(function(){
+  var code=(new URLSearchParams(location.search).get('t')||'').trim().toLowerCase();
+  function $(id){return document.getElementById(id);}
+  function show(id){['loading','ticket','findBox'].forEach(function(x){$(x).classList.toggle('hidden',x!==id);});}
+  var LABEL={paid:'Paid',free:'Free',complimentary:'Complimentary'};
+  function setRow(dt,dd,v){var has=!!v;$(dd).textContent=v||'';$(dd).style.display=has?'':'none';$(dt).style.display=has?'':'none';}
+  function showFind(title,intro){$('findTitle').innerHTML=title;$('findIntro').textContent=intro;show('findBox');}
+  async function load(){
+    if(!/^[0-9a-f]{32}$/.test(code)){show('findBox');return;}
+    try{
+      var r=await fetch('/api/ticket?t='+encodeURIComponent(code),{cache:'no-store'});var j=null;try{j=await r.json();}catch(e){}
+      if(r.status===404){showFind('We could not <em>find that ticket.</em>','The link may be incomplete. Enter your details below and we will email your ticket again.');return;}
+      if(!r.ok||!j||!j.ok){showFind('We could not <em>load that.</em>','Something went wrong. Please try again, or enter your details below and we will email your ticket.');return;}
+      $('regNo').textContent=j.registration_number||'—';$('fName').textContent=j.full_name||'—';$('fProg').textContent=j.programme||'Leadership Room';
+      setRow('dtDate','fDate',j.date);setRow('dtVenue','fVenue',j.venue);$('fStatus').textContent=LABEL[j.status]||'Confirmed';
+      $('qr').src=j.qr_url;$('dl').href=j.qr_url+'&download=1';document.title='Ticket '+(j.registration_number||'')+' — Leadership Room';show('ticket');
+    }catch(e){showFind('We could not <em>reach the server.</em>','Please check your connection and try again.');}
+  }
+  $('print').addEventListener('click',function(){window.print();});
+  $('findForm').addEventListener('submit',async function(e){
+    e.preventDefault();var f=e.currentTarget,m=$('findMsg'),b=$('findBtn');m.className='msg';m.textContent='Sending…';b.disabled=true;
+    try{
+      var r=await fetch('/api/find-ticket',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:f.elements.email.value,registration_number:f.elements.registration_number.value,website:f.elements.website.value})});
+      var j=null;try{j=await r.json();}catch(x){}
+      if(r.ok&&j&&j.ok){m.className='msg good';m.textContent=j.message;}else{m.className='msg err';m.textContent=(j&&j.message)||'Something went wrong. Please try again.';}
+    }catch(x){m.className='msg err';m.textContent='We could not reach the server. Please check your connection and try again.';}
+    b.disabled=false;
+  });
+  load();
+})();
+</script>
+</body>
+</html>

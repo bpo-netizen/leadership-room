@@ -14,6 +14,7 @@ const {
   makeReference, getSiteUrl, readJson, sameOrigin
 } = require('./_lib/common');
 const { resolveForm, validateSubmission, clean } = require('./_lib/form');
+const { deliverTicketEmail, ticketInfoFor } = require('./_lib/mail');
 
 const DEFAULT_MIN_NGN = 1500;   // used when an amount has not been set for a programme
 const MAX_NGN = 1000000;
@@ -110,7 +111,10 @@ module.exports = async function handler(req, res) {
       return send(res, 409, { ok: false, error: 'full', message: 'All places for this programme have been taken.' });
     }
     if (started && started.result === 'confirmed') {
-      return send(res, 200, { ok: true, confirmed: true, registration_number: started.registration_number, programme: item.title });
+      const site = getSiteUrl(req, env);
+      await deliverTicketEmail(env, started.registration_id, { site });
+      const t = await ticketInfoFor(env, started.registration_id, site);
+      return send(res, 200, { ok: true, confirmed: true, registration_number: started.registration_number, programme: item.title, ticket_url: t.url, emailed: t.emailed });
     }
     if (!started || started.result !== 'started') throw new Error('Unexpected begin_registration result');
 

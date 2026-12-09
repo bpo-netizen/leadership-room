@@ -5,6 +5,7 @@ cd "$(dirname "$0")"
 ./run.sh lr_test 2>&1 | grep -v NOTICE
 su postgres -c "psql -v ON_ERROR_STOP=1 -q -X -o /dev/null -d lr_test -f $(pwd)/test_roles.sql"
 su postgres -c "psql -v ON_ERROR_STOP=1 -q -X -o /dev/null -d lr_test -f $(pwd)/test_forms.sql"
+su postgres -c "psql -v ON_ERROR_STOP=1 -q -X -o /dev/null -d lr_test -f $(pwd)/test_tickets.sql"
 # idempotency: running the migration again must succeed and change nothing
 before=$(su postgres -c "psql -tA -d lr_test -c \"select (select count(*) from pg_policies where schemaname='public'), (select count(*) from public.admin_users), (select count(*) from public.admin_scopes), (select count(*) from pg_trigger where not tgisinternal), (select count(*) from pg_proc where pronamespace='public'::regnamespace)\"")
 for m in $(ls $(cd ../..; pwd)/migrations/*.sql | grep -v ROLLBACK | sort); do

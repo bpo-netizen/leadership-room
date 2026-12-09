@@ -55,8 +55,8 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:8px 18px;margin:0 0 22px;font
         <dt>Programme</dt><dd id="fProg">—</dd>
         <dt>Amount paid</dt><dd id="fAmount">—</dd>
       </dl>
-      <p class="small">Please save or screenshot your registration number. You may be asked for it at the event.</p>
-      <div class="actions"><a class="button" href="/">Back to the website <span>↗</span></a></div>
+      <p class="small" id="paidNote">Please save or screenshot your registration number. You may be asked for it at the event.</p>
+      <div class="actions"><a class="button hidden" id="ticketBtn" href="#">View my ticket <span>↗</span></a><a class="text-link" href="/">Back to the website</a></div>
     </div>
 
     <div id="pending" class="hidden">
@@ -108,7 +108,10 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:8px 18px;margin:0 0 22px;font
       if(!r.ok||!j||!j.ok){set('problemMsg',(j&&j.message)||'We could not confirm your payment just now. Please try again shortly.');show('problem');return;}
       if(j.status==='paid'){
         set('regNo',j.registration_number||'—');set('fName',j.full_name||'—');set('fProg',j.programme||'Leadership Room');
-        set('fAmount',j.amount_ngn!=null?naira(j.amount_ngn):'—');show('paid');
+        set('fAmount',j.amount_ngn!=null?naira(j.amount_ngn):'—');
+        if(j.ticket_url&&/^https?:\/\//.test(j.ticket_url)){var tb=document.getElementById('ticketBtn');tb.href=j.ticket_url;tb.classList.remove('hidden');
+          set('paidNote',j.emailed?'We have also emailed your ticket to you. If you cannot see it, check your spam folder. Your ticket has a QR code to show at the entrance.':'Open your ticket to see your QR code. Please bookmark that page or screenshot the QR code and your registration number for the event.');}
+        show('paid');
       }else if(j.status==='failed'){show('failed');}
       else if(j.status==='review'){set('reviewRef','Payment reference: '+ref);show('review');}
       else{

@@ -26,7 +26,7 @@ const STUB = `
       if(op==='select'){ var out=rows.filter(match); if(head) return {count:out.length,data:null,error:null}; return one?{data:out[0]||null,error:null}:{data:out,error:null,count:out.length}; }
       if(op==='insert'){ if(CFG.role!=='super_admin'&&table!=='announcements') return {data:null,error:{message:'new row violates row-level security policy'}}; return {data:null,error:null}; }
       if(op==='update'){ var hit=rows.filter(match).filter(function(r){return canEdit(table,r.id);}); hit.forEach(function(r){Object.assign(r,payload);}); return {data:wantRows?hit:null,error:null}; }
-      if(op==='delete'){ return {data:null,error:null}; } }
+      if(op==='delete'){ return {data:null,error:CFG.deleteError?{message:CFG.deleteError}:null}; } }
     return b; }
   window.supabase={createClient:function(){ return {
     from:B, rpc:function(n){ return Promise.resolve({data:n==='is_admin'?true:null,error:null}); },
@@ -275,6 +275,89 @@ async function check(name, fn) { try { await fn(); log(true, name); } catch (e) 
     await page2.waitForFunction(() => /is full/.test(document.querySelector('#compMsg').textContent)); compHandler = null;
     const mgrCfg = cfg({ role: 'event_manager', userId: 'u-2', email: 'm@x.test', scope_all: true, tables: Object.assign({}, regCfg().tables, { admin_users: [{ user_id: 'u-2', role: 'event_manager', scope_all: true, email: 'm@x.test' }] }) });
     const page3 = await open(mgrCfg); await page3.click('[data-view=registrations]'); await page3.waitForSelector('#regBody tr'); assert.equal(await page3.$('#compToggle'), null, 'event managers do not see the complimentary form');
+  });
+
+
+
+  await check('deleting an item that has registrations explains why in plain words and what to do instead (the exact error from the real database)', async () => {
+    const fk = 'update or delete on table "events" violates foreign key constraint "registrations_event_id_fkey" on table "registrations"';
+    const page = await open(superCfg({ deleteError: fk })); const said = []; page.on('dialog', async (d) => { if (d.type() !== 'confirm') said.push(d.message()); await d.accept(); });
+    await page.click('[data-view=events]'); await page.waitForSelector('[data-delete]'); await page.click('[data-delete="' + EV_A + '"]'); await page.waitForTimeout(300);
+    assert.equal(said.length, 1); assert.match(said[0], /already has registrations/); assert.match(said[0], /set Status to draft/); assert.ok(!/foreign key|registrations_event_id_fkey/.test(said[0]), 'no technical jargon');
+    const p2 = await open(superCfg({ deleteError: 'new row violates row-level security policy' })); const s2 = []; p2.on('dialog', async (d) => { if (d.type() !== 'confirm') s2.push(d.message()); await d.accept(); });
+    await p2.click('[data-view=events]'); await p2.waitForSelector('[data-delete]'); await p2.click('[data-delete="' + EV_A + '"]'); await p2.waitForTimeout(300); assert.match(s2[0], /do not have permission/);
+  });
+
+  /* ===================== Stage 3 ===================== */
+  const CODE1 = 'a1'.repeat(16), CODE3 = 'c3'.repeat(16);
+  const tkRows = [
+    Object.assign({}, regRows[0], { ticket_code: CODE1, email_status: 'sent', emailed_at: '2026-12-05T09:00:00Z' }),
+    Object.assign({}, regRows[1], { ticket_code: 'b2'.repeat(16), email_status: 'failed', email_error: 'Gmail rejected the sign-in. Check GMAIL_USER and that GMAIL_APP_PASSWORD is a 16-character App Password.' }),
+    Object.assign({}, regRows[2], { ticket_code: CODE3, email_status: 'not_configured' }),
+    Object.assign({}, regRows[3], { ticket_code: null, email_status: null })];
+  const tkCfg = (over) => superCfg(Object.assign({ tables: Object.assign({}, superCfg().tables, { registrations: tkRows }) }, over || {}));
+  const mgrTk = () => cfg({ role: 'event_manager', userId: 'u-2', email: 'm@x.test', scope_all: true, tables: Object.assign({}, tkCfg().tables, { admin_users: [{ user_id: 'u-2', role: 'event_manager', scope_all: true, email: 'm@x.test' }] }) });
+
+  await check('registrations: each confirmed row shows its email state; unconfirmed rows show none and have no Resend', async () => {
+    const page = await open(tkCfg()); await page.click('[data-view=registrations]'); await page.waitForSelector('#regBody tr');
+    const row = (n) => page.locator('#regBody tr', { hasText: n }).first();
+    assert.match(await row('LRCT-001').innerText(), /Ticket emailed/); assert.match(await row('LRCT-002').innerText(), /Email failed/); assert.match(await row('LRCT-003').innerText(), /Email not set up/);
+    assert.ok(!/Email|emailed/i.test(await row('LRCT-004').innerText()), 'a pending row says nothing about email');
+    assert.equal(await page.$$eval('[data-resend]', (x) => x.length), 3, 'Resend only on the 3 confirmed rows'); assert.equal(await page.$('[data-resend="r4"]'), null);
+    await page.screenshot({ path: SHOTS + '/registrations-s3.png', fullPage: true });
+  });
+
+  await check('details: the ticket link (opens the real ticket page) and the full email problem are shown', async () => {
+    const page = await open(tkCfg()); await page.click('[data-view=registrations]'); await page.waitForSelector('#regBody tr'); await page.click('[data-detail="r2"]');
+    const d = page.locator('#det-r2'); assert.match(await d.innerText(), /Gmail rejected the sign-in/); const href = await d.locator('a').getAttribute('href'); assert.match(href, /\/ticket\.html\?t=b2b2b2b2/);
+    await page.click('[data-detail="r1"]'); assert.match(await page.locator('#det-r1').innerText(), /Ticket emailed/); assert.equal(await page.locator('#det-r1 a').getAttribute('target'), '_blank');
+    await page.click('[data-detail="r4"]'); assert.ok(!/Ticket link/.test(await page.locator('#det-r4').innerText()), 'no ticket link before confirmation');
+  });
+
+  await check('resend: asks first, sends the right request with a Bearer token, shows the result; errors shown in red', async () => {
+    apiCalls.length = 0; compHandler = null; const page = await open(tkCfg()); let asked = ''; page.on('dialog', (d) => { asked = d.message(); d.accept(); });
+    await page.click('[data-view=registrations]'); await page.waitForSelector('[data-resend="r1"]'); await page.click('[data-resend="r1"]');
+    await page.waitForFunction(() => /LRCT-099|emailed|sent/i.test(document.querySelector('#regMsg')?.textContent || '') || true); await page.waitForTimeout(300);
+    assert.match(asked, /ada@x\.test/); const c = apiCalls.find((x) => x.body.action === 'resend_ticket'); assert.equal(c.endpoint, 'admin-registration'); assert.equal(c.body.registration_id, 'r1'); assert.match(c.auth, /^Bearer tok-super_admin-/);
+    compHandler = async () => ({ status: 502, json: { ok: false, error: 'email_failed', message: 'The email could not be sent: Gmail rejected the sign-in.' } });
+    const p2 = await open(tkCfg()); p2.on('dialog', (d) => d.accept()); await p2.click('[data-view=registrations]'); await p2.waitForSelector('[data-resend="r1"]'); await p2.click('[data-resend="r1"]');
+    await p2.waitForFunction(() => /could not be sent/.test(document.querySelector('#regMsg').textContent)); assert.match(await p2.$eval('#regMsg', (e) => e.style.color), /rgb\(165, 29, 37\)|#a51d25/); compHandler = null;
+    const p3 = await open(tkCfg()); p3.on('dialog', (d) => d.dismiss()); apiCalls.length = 0; await p3.click('[data-view=registrations]'); await p3.waitForSelector('[data-resend="r1"]'); await p3.click('[data-resend="r1"]'); await p3.waitForTimeout(250);
+    assert.ok(!apiCalls.some((x) => x.body.action === 'resend_ticket'), 'cancelling the confirmation sends nothing');
+  });
+
+  await check('resend success message is shown to the admin', async () => {
+    compHandler = async () => ({ status: 200, json: { ok: true, message: 'Ticket emailed to ada@x.test.' } }); const page = await open(tkCfg()); page.on('dialog', (d) => d.accept());
+    await page.click('[data-view=registrations]'); await page.waitForSelector('[data-resend="r1"]'); await page.click('[data-resend="r1"]'); await page.waitForFunction(() => /Ticket emailed to ada@x\.test/.test(document.querySelector('#regMsg').textContent)); compHandler = null;
+  });
+
+  await check('event managers can resend (the server checks their programme); only Super Admins get the test-email button', async () => {
+    const page = await open(mgrTk()); await page.click('[data-view=registrations]'); await page.waitForSelector('#regBody tr');
+    assert.equal(await page.$$eval('[data-resend]', (x) => x.length), 3); assert.equal(await page.$('#testMailBtn'), null); assert.equal(await page.$('#compToggle'), null);
+    const sup = await open(tkCfg()); await sup.click('[data-view=registrations]'); await sup.waitForSelector('#testMailBtn');
+  });
+
+  await check('test email: asks for an address (defaulting to yours), shows the success or the exact problem', async () => {
+    apiCalls.length = 0; compHandler = async (b) => b.action === 'test_email' ? { status: 200, json: { ok: true, message: 'Test email sent to me@x.test from sender@gmail.test. Check the inbox (and spam folder).' } } : { status: 200, json: { ok: true } };
+    const page = await open(tkCfg()); let defaultShown = ''; page.on('dialog', (d) => { defaultShown = d.defaultValue(); d.accept('me@x.test'); });
+    await page.click('[data-view=registrations]'); await page.waitForSelector('#testMailBtn'); await page.click('#testMailBtn');
+    await page.waitForFunction(() => /Test email sent to me@x\.test/.test(document.querySelector('#regMsg').textContent)); assert.equal(defaultShown, 'gift@example.test');
+    assert.deepEqual(apiCalls.find((x) => x.body.action === 'test_email').body, { action: 'test_email', to: 'me@x.test' });
+    compHandler = async () => ({ status: 200, json: { ok: false, error: 'email_failed', message: 'Gmail rejected the sign-in. Check GMAIL_USER and that GMAIL_APP_PASSWORD is a 16-character App Password.' } });
+    const p2 = await open(tkCfg()); p2.on('dialog', (d) => d.accept('me@x.test')); await p2.click('[data-view=registrations]'); await p2.waitForSelector('#testMailBtn'); await p2.click('#testMailBtn');
+    await p2.waitForFunction(() => /Gmail rejected the sign-in/.test(document.querySelector('#regMsg').textContent)); compHandler = null;
+  });
+
+  await check('complimentary: the result tells the admin whether the ticket was emailed, and why not if it was not', async () => {
+    compHandler = async () => ({ status: 200, json: { ok: true, registration_number: 'LRCT-050', emailed: false, email_note: 'Email is not set up yet.' } });
+    const page = await open(tkCfg()); await page.click('[data-view=registrations]'); await page.waitForSelector('#compToggle'); await page.click('#compToggle');
+    await page.fill('#compForm input[name=full_name]', 'Prof Guest'); await page.fill('#compForm input[name=email]', 'prof@x.test'); await page.fill('#compForm input[name=note]', 'Sponsor guest'); await page.click('#compSave');
+    await page.waitForFunction(() => /LRCT-050/.test(document.querySelector('#regMsg')?.textContent || ''));
+    const t = await page.textContent('#regMsg'); assert.match(t, /Ticket not emailed/); assert.match(t, /Email is not set up yet/); assert.match(t, /Resend ticket/);
+    compHandler = async () => ({ status: 200, json: { ok: true, registration_number: 'LRCT-051', emailed: true } });
+    const p2 = await open(tkCfg()); await p2.click('[data-view=registrations]'); await p2.waitForSelector('#compToggle'); await p2.click('#compToggle');
+    await p2.fill('#compForm input[name=full_name]', 'Prof Two'); await p2.fill('#compForm input[name=email]', 'prof2@x.test'); await p2.fill('#compForm input[name=note]', 'Speaker'); await p2.click('#compSave');
+    await p2.waitForFunction(() => /LRCT-051/.test(document.querySelector('#regMsg')?.textContent || '')); assert.match(await p2.textContent('#regMsg'), /Ticket emailed\./); compHandler = null;
   });
 
   await browser.close(); server.close();

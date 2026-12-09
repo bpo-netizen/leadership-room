@@ -4,9 +4,19 @@
   "private": true,
   "description": "Leadership Room website with Supabase, Paystack and Vercel (no runtime dependencies).",
   "scripts": {
-    "test": "node --test tests/api.test.js tests/admin-users.test.js tests/register-forms.test.js tests/admin-registration.test.js",
+    "test": "node --test tests/api.test.js tests/admin-users.test.js tests/register-forms.test.js tests/admin-registration.test.js tests/tickets.test.js",
     "test:db": "tests/db/run_tests.sh",
     "test:ui": "node tests/admin-ui.js",
     "test:e2e": "node tests/e2e.js"
+  },
+  "dependencies": {
+    "nodemailer": "^10.6.5",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "jsqr": "^1.4.0",
+    "mailparser": "^3.15.2",
+    "pngjs": "^7.0.0",
+    "smtp-server": "^3.21.9"
   }
 }
