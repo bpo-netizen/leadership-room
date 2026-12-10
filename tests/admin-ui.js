@@ -69,14 +69,14 @@ async function check(name, fn) { try { await fn(); log(true, name); } catch (e) 
 
   await check('super admin: sees every section including Administrators and My account', async () => {
     const page = await open(cfg()); const nav = await visibleNav(page);
-    assert.deepEqual(nav, ['Overview', 'Editions', 'Events & Campus Tour', 'Registrations', 'Media library', 'Announcements', 'Website settings', 'Administrators', 'My account']);
+    assert.deepEqual(nav, ['Overview', 'Editions', 'Events & Campus Tour', 'Registrations', 'Check-in', 'Attendance', 'Media library', 'Announcements', 'Website settings', 'Administrators', 'My account']);
     assert.match(await page.textContent('#userTag'), /GIFT · SUPER ADMIN/); assert.deepEqual(page.errors, []);
   });
 
   await check('event manager (assigned to Campus Tour A only): limited nav, no create/delete, view-only on others', async () => {
     const page = await open(cfg({ role: 'event_manager', userId: 'u-2', email: 'm@x.test', scopes: [{ event_id: EV_A }],
       tables: Object.assign({}, cfg().tables, { admin_users: [{ user_id: 'u-2', role: 'event_manager', scope_all: false, email: 'm@x.test', full_name: 'Mgr' }] }) }));
-    assert.deepEqual(await visibleNav(page), ['Overview', 'Editions', 'Events & Campus Tour', 'Registrations', 'My account']);
+    assert.deepEqual(await visibleNav(page), ['Overview', 'Editions', 'Events & Campus Tour', 'Registrations', 'Check-in', 'Attendance', 'My account']);
     await page.click('[data-view=events]'); await page.waitForSelector('#itemForm');
     assert.equal(await page.$$eval('[data-delete]', (x) => x.length), 0, 'no delete buttons');
     assert.equal(await page.$$eval('[data-edit]', (x) => x.length), 1, 'only the assigned event is editable');
@@ -107,9 +107,9 @@ async function check(name, fn) { try { await fn(); log(true, name); } catch (e) 
     assert.ok((await visibleNav(page)).includes('Announcements')); assert.ok(!(await visibleNav(page)).includes('Administrators'));
   });
 
-  await check('check-in staff: only Overview and My account', async () => {
+  await check('check-in staff: only Overview, Check-in and My account', async () => {
     const page = await open(cfg({ role: 'checkin_staff', userId: 'u-3', email: 's@x.test', scopes: [{ event_id: EV_A }], tables: Object.assign({}, cfg().tables, { admin_users: [{ user_id: 'u-3', role: 'checkin_staff', scope_all: false, email: 's@x.test' }] }) }));
-    assert.deepEqual(await visibleNav(page), ['Overview', 'My account']); assert.deepEqual(page.errors, []);
+    assert.deepEqual(await visibleNav(page), ['Overview', 'Check-in', 'My account']); assert.deepEqual(page.errors, []);
   });
 
   const listJson = { ok: true, me: 'u-1', events: [{ id: EV_A, title: 'Campus Tour A' }, { id: EV_B, title: 'Webinar B' }], editions: [{ id: ED_1, title: 'Edition One' }],

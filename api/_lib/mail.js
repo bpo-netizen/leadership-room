@@ -65,7 +65,8 @@ async function buildTicketEmail(info) {
     'Programme: ' + info.programme.title, ...(info.programme.date ? ['Date: ' + info.programme.date] : []), ...(info.programme.venue ? ['Venue: ' + info.programme.venue] : []),
     'Registration number: ' + info.registrationNumber, '',
     'Your ticket (with QR code): ' + url, '',
-    'Please show the QR code (or tell us your registration number) at the entrance. Keep this email.', '',
+    'Please show the QR code (or tell us your registration number) at the entrance. Keep this email.',
+    'Cannot see the QR code? Your email app may be hiding images. Open the link above, or open the attached image (QR-' + info.registrationNumber + '.png).', '',
     'Questions? Just reply to this email.', '', 'Leadership Room — an initiative of Elevate'
   ].join('\n');
   const html = `<!doctype html><html><body style="margin:0;background:#f4f6fb;font-family:Arial,Helvetica,sans-serif;color:#080b32">
@@ -83,11 +84,15 @@ ${lines.length ? `<p style="margin:0 0 4px;font-size:14px;color:#626579">${lines
 </td></tr>
 <tr><td align="center" style="padding:10px 26px 4px"><img src="cid:ticketqr" width="220" height="220" alt="Your ticket QR code" style="display:block;border:1px solid #e7e7ec;border-radius:12px"></td></tr>
 <tr><td align="center" style="padding:6px 26px 22px"><p style="margin:0 0 14px;font-size:13px;color:#626579">Show this QR code at the entrance.</p>
-<a href="${esc(url)}" style="display:inline-block;background:#080b32;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:13px 22px;border-radius:999px">Open my ticket</a></td></tr>
+<a href="${esc(url)}" style="display:inline-block;background:#080b32;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:13px 22px;border-radius:999px">Open my ticket</a>
+<p style="margin:14px 0 0;font-size:12px;line-height:1.5;color:#626579">Cannot see the QR code? Your email app may be hiding images. Tap <strong>Open my ticket</strong>, or open the attached image <em>QR-${esc(info.registrationNumber)}.png</em>.</p></td></tr>
 <tr><td style="padding:0 26px 24px;font-size:12px;line-height:1.6;color:#8a8da0;border-top:1px solid #f0f0f4"><p style="margin:16px 0 0">If the button does not work, copy this link into your browser:<br><span style="word-break:break-all">${esc(url)}</span></p>
 <p style="margin:10px 0 0">Questions? Just reply to this email. · Leadership Room, an initiative of Elevate</p></td></tr>
 </table></td></tr></table></body></html>`;
-  return { subject, text, html, attachments: [{ filename: 'ticket-' + info.registrationNumber + '.png', content: png, cid: 'ticketqr', contentType: 'image/png' }] };
+  return { subject, text, html, attachments: [
+    { filename: 'ticket-' + info.registrationNumber + '.png', content: png, cid: 'ticketqr', contentType: 'image/png' },          // shown inside the email
+    { filename: 'QR-' + info.registrationNumber + '.png', content: png, contentType: 'image/png', contentDisposition: 'attachment' }   // also a normal attachment, for when images are hidden
+  ] };
 }
 
 function transportFor(cfg) {

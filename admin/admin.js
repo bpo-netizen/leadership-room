@@ -5,7 +5,7 @@
  if(!window.supabase||!SUPABASE_URL||SUPABASE_URL.includes('PASTE_')||!KEY||KEY.includes('PASTE_')){msg.textContent='Setup needed: add your Project URL and publishable key to supabase-config.js.';return;}
  db=window.supabase.createClient(SUPABASE_URL,KEY);
  async function allowed(){const {data,error}=await db.rpc('is_admin');if(error||data!==true){await db.auth.signOut();throw new Error('This account is not on the Leadership Room admin allow-list. Ask the project owner to authorise its Auth user ID.');}}
- async function showApp(user){currentUser=user;await allowed();await loadMe();applyNav();loginBox.classList.add('hidden');app.classList.remove('hidden');$('#logout').classList.remove('hidden');await render('overview');}
+ async function showApp(user){currentUser=user;await allowed();await loadMe();applyNav();loginBox.classList.add('hidden');app.classList.remove('hidden');$('#logout').classList.remove('hidden');await render(me.role==='checkin_staff'?'checkin':'overview');}
  $('#loginForm').addEventListener('submit',async e=>{e.preventDefault();msg.style.color='';msg.textContent='Signing in…';const f=new FormData(e.currentTarget);const fail=t=>{msg.style.color='#a51d25';msg.style.fontWeight='600';msg.style.fontSize='15px';msg.textContent=t;};
   let res;try{res=await Promise.race([db.auth.signInWithPassword({email:String(f.get('email')||'').trim(),password:f.get('password')}),new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),20000))]);}catch(err){fail(err.message==='timeout'?'This is taking too long. Please check your internet connection and try again.':'Could not reach the sign-in service. Please check your connection and try again.');return;}
   const {data,error}=res;if(error){fail(/invalid login/i.test(error.message)?'Wrong email or password. Please check and try again.':error.message);return;}try{await showApp(data.user);}catch(err){fail(err.message);}});
@@ -14,7 +14,7 @@
  db.auth.onAuthStateChange((_event,session)=>{if(!session){app.classList.add('hidden');loginBox.classList.remove('hidden');$('#logout').classList.add('hidden');}});
  document.querySelectorAll('.navbtn').forEach(b=>b.addEventListener('click',()=>render(b.dataset.view)));
  async function count(table){const {count,error}=await db.from(table).select('*',{count:'exact',head:true});if(error)throw error;return count||0;}
- async function render(which){active=which;document.querySelectorAll('.navbtn').forEach(b=>b.classList.toggle('active',b.dataset.view===which));view.innerHTML='<p class="muted">Loading…</p>';try{if(!viewAllowed(which)){view.innerHTML='<h1>Not available</h1><p class="muted">Your role does not include this section.</p>';return;}if(which==='overview')await overview();else if(which==='editions'||which==='events'||which==='announcements')await contentManager(which);else if(which==='registrations')await registrations();else if(which==='media')await media();else if(which==='settings')await settings();else if(which==='admins')await admins();else if(which==='account')await account();}catch(e){view.innerHTML=`<h1>Something needs attention</h1><p class="muted">${esc(e.message)}</p><div class="notice">Check that the V12 SQL setup has been run and this account has been added to <code>admin_users</code>.</div>`;}}
+ async function render(which){active=which;document.querySelectorAll('.navbtn').forEach(b=>b.classList.toggle('active',b.dataset.view===which));view.innerHTML='<p class="muted">Loading…</p>';stopScanner();try{if(!viewAllowed(which)){view.innerHTML='<h1>Not available</h1><p class="muted">Your role does not include this section.</p>';return;}if(which==='overview')await overview();else if(which==='editions'||which==='events'||which==='announcements')await contentManager(which);else if(which==='registrations')await registrations();else if(which==='media')await media();else if(which==='settings')await settings();else if(which==='admins')await admins();else if(which==='checkin')await checkin();else if(which==='attendance')await attendance();else if(which==='account')await account();}catch(e){view.innerHTML=`<h1>Something needs attention</h1><p class="muted">${esc(e.message)}</p><div class="notice">Check that the V12 SQL setup has been run and this account has been added to <code>admin_users</code>.</div>`;}}
  async function overview(){const [ed,ev,reg,med]=await Promise.all([count('editions'),count('events'),count('registrations'),(isSuper()?db.storage.from('leadership-media').list('',{limit:100}):Promise.resolve({data:null}))]);view.innerHTML=`<h1>Overview</h1><p class="sub">Your Leadership Room control centre.</p><div class="cards"><div class="stat"><b>${ed}</b><span>Editions in database</span></div><div class="stat"><b>${ev}</b><span>Events in database</span></div><div class="stat"><b>${reg}</b><span>Registrations received</span></div></div><div class="split"><div class="stat"><b>${med.data?.length??'—'}</b><span>Files in media root (first 100)</span></div><div class="stat"><b>Gift</b><span>Initial administrator</span></div></div><div class="notice">Changes to published editions and events appear on the public website when the public content sync is connected. Keep registration open only while you are accepting entries.</div>`;}
  const regFields=[['registration_type','Registration method','select',['external','built_in','none']],['registration_url','External registration URL','url'],['registration_prefix','Registration ID prefix (letters only, e.g. LRCT)','text'],['pricing_mode','How attendees pay','select',[['minimum','Pay at least the amount below (may pay more)'],['fixed','Fixed price (the amount below)'],['free','Free — no payment needed']]],['min_amount_ngn','Amount (₦) — the minimum, or the fixed price','number'],['capacity','Maximum attendees (leave blank for no limit)','number'],['registration_deadline','Registration closes on (optional)','datetime-local'],['registration_open','Registration open','checkbox']];
  const specs={editions:{table:'editions',title:'Editions',fields:[['title','Title','text',true],['slug','Web address name (auto if blank)','text'],['theme','Theme','text'],['event_date','Date','date'],['venue','Venue','text'],['description','Description','textarea'],['flyer_url','Flyer image URL','text'],...regFields,['status','Status','select',['draft','published']],['sort_order','Display order (optional)','number']]},events:{table:'events',title:'Events & Campus Tour',fields:[['title','Event title','text',true],['slug','Web address name (auto if blank)','text'],['theme','Theme','text'],['event_date','Date','date'],['venue','Venue / campus','text'],['description','Description (leave empty to keep the homepage wording)','textarea'],['flyer_url','Flyer image URL','text'],...regFields,['status','Status','select',['draft','published']]]},announcements:{table:'announcements',title:'Announcements',fields:[['title','Title','text',true],['content','Message','textarea'],['status','Status','select',['draft','published']]]}};
@@ -90,13 +90,117 @@
    fields.push(f);});
   return {builtin,fields};}
 
+ /* ===== Stage 4: door check-in (QR scanner) and attendance ===== */
+ let scanner=null;
+ function stopScanner(){if(scanner){try{scanner.stop();}catch(_){}scanner=null;}}
+ const cia=body=>adminApi(body,'/api/checkin');
+ const hhmm=iso=>{const d=new Date(iso);if(isNaN(d))return '';const t=d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});return d.toDateString()===new Date().toDateString()?t:d.toLocaleDateString([], {day:'numeric',month:'short'})+' '+t;};
+ const STATUS_LABEL={paid:'Paid',free:'Free',complimentary:'Complimentary'};
+ function downloadCsv(name,cols,rows){const cell=v=>{let t=String(v??'');if(/^[=+\-@\t\r]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"';};const csv='\uFEFF'+[cols.map(c=>c[0]).join(','),...rows.map(r=>cols.map(c=>cell(c[1](r))).join(','))].join('\r\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download=name;a.click();URL.revokeObjectURL(a.href);}
+ function beep(kind){try{const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;const ctx=new AC(),seq=kind==='ok'?[[880,0.12]]:kind==='dup'?[[520,0.12],[520,0.12]]:[[200,0.4]];let t=ctx.currentTime;seq.forEach(([f,d])=>{const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=f;o.type=kind==='bad'?'sawtooth':'sine';g.gain.value=0.15;o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+d);t+=d+0.07;});setTimeout(()=>{try{ctx.close();}catch(_){}},1200);}catch(_){}try{navigator.vibrate&&navigator.vibrate(kind==='ok'?80:kind==='dup'?[80,60,80]:300);}catch(_){}}
+ function loadJsQR(){return new Promise((res,rej)=>{if(window.jsQR)return res();const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';s.onload=()=>res();s.onerror=()=>rej(new Error('scanner library'));document.head.append(s);});}
+ const progOptions=(list,last)=>list.map(p=>`<option value="${esc(p.type+':'+p.id)}"${p.type+':'+p.id===last?' selected':''}>${esc(p.title)}${p.date?' ('+esc(p.date)+')':''}</option>`).join('');
+ const scopeFrom=v=>{const [type,...rest]=String(v||'').split(':');return {type,id:rest.join(':')};};
+
+ async function checkin(){
+  const d=await cia({action:'programmes'});const progs=d.programmes||[];
+  if(!progs.length){view.innerHTML='<h1>Check-in</h1><p class="sub">You are not assigned to any programme yet. Ask a Super Admin to assign you in <b>Administrators</b>.</p>';return;}
+  let last='';try{last=localStorage.getItem('lr_checkin_scope')||'';}catch(_){}
+  view.innerHTML=`<h1>Check-in</h1><p class="sub">Choose the programme, start the camera and point it at a ticket's QR code.</p>
+   <label class="field">Programme being checked in<select id="ciProg">${progOptions(progs,last)}</select></label>
+   <div id="ciResult" class="scanres idle" role="status" aria-live="assertive">Ready to scan.</div>
+   <div class="actions" style="align-items:center"><b id="ciCounts" style="font-size:18px"></b></div>
+   <div class="scanbox"><video id="ciVideo" playsinline muted></video><div class="scanframe"></div><div class="scanmsg" id="ciCamMsg">Camera is off</div></div>
+   <div class="actions"><button class="btn" id="ciStart" type="button">Start camera</button><button class="btn light hidden" id="ciStop" type="button">Stop camera</button></div>
+   <h3 style="margin:18px 0 6px">No QR code? Find the person</h3>
+   <form id="ciFind" class="actions"><input id="ciQuery" placeholder="Name, email or registration number" maxlength="80" style="flex:1;min-width:200px" autocomplete="off"><button class="btn" type="submit">Search</button></form>
+   <div id="ciMatches"></div>
+   <h3 style="margin:18px 0 6px">Recently checked in</h3><div id="ciRecent" class="muted">Nothing yet.</div>`;
+  const sel=$('#ciProg'),res=$('#ciResult'),camMsg=$('#ciCamMsg');let busy=false,lastRaw='',lastAt=0;
+  const scope=()=>scopeFrom(sel.value);
+  const setCounts=c=>{$('#ciCounts').textContent=c?`Checked in: ${c.checked_in} of ${c.confirmed}`:'';};
+  const show=(cls,title,lines)=>{res.className='scanres '+cls;res.innerHTML=`<b class="big">${esc(title)}</b>${(lines||[]).filter(Boolean).map(l=>'<div>'+esc(l)+'</div>').join('')}`;beep(cls);};
+  async function refresh(){try{const st=await cia({action:'stats',scope:scope()});setCounts(st);$('#ciRecent').innerHTML=(st.recent||[]).length?'<ul style="margin:0;padding-left:18px">'+st.recent.map(x=>`<li>${esc(x.full_name)} <span class="muted">${esc(x.registration_number)} · ${esc(hhmm(x.checked_in_at))}</span></li>`).join('')+'</ul>':'Nothing yet.';}catch(_){}}
+  function outcome(r){
+   const who=[r.registration_number,STATUS_LABEL[r.status]||''].filter(Boolean).join(' · ');
+   if(r.counts)setCounts(r.counts);
+   if(r.result==='checked_in'){show('ok','CHECKED IN',[r.full_name,who,r.programme]);refresh();}
+   else if(r.result==='already_checked_in')show('dup','ALREADY CHECKED IN',[r.full_name,who,'First checked in at '+hhmm(r.checked_in_at)+(r.checked_in_by?' by '+r.checked_in_by:'')+(r.method==='manual'?' (manual)':'')]);
+   else if(r.result==='not_found')show('bad','TICKET NOT FOUND',['This code is not a valid ticket.']);
+   else if(r.result==='not_confirmed')show('bad','NOT CONFIRMED',[r.full_name,'Payment was not completed, so this registration is not valid.']);
+   else if(r.result==='wrong_programme')show('bad','WRONG PROGRAMME',[r.full_name,'This ticket is for: '+(r.programme||'another programme')]);
+   else if(r.result==='forbidden')show('bad','NOT ALLOWED',['You are not assigned to check people in for this programme.']);
+   else if(r.result==='not_a_ticket')show('bad','NOT A LEADERSHIP ROOM TICKET',['That QR code is not one of ours.']);
+   else show('bad','SOMETHING WENT WRONG',['Please try again.']);
+  }
+  async function send(body){busy=true;try{outcome(await cia(Object.assign({scope:scope()},body)));}catch(err){const net=err&&(err.name==='TypeError'||/fetch|network/i.test(err.message||''));show('bad',net?'NO CONNECTION':'COULD NOT CHECK IN',[net?'This person was NOT checked in. Check the internet connection and scan again.':err.message]);}finally{busy=false;}}
+  async function handleCode(raw){const now=Date.now();if(busy||(raw===lastRaw&&now-lastAt<3000))return;lastRaw=raw;lastAt=now;await send({action:'scan',code:raw});lastAt=Date.now();}
+  sel.onchange=()=>{try{localStorage.setItem('lr_checkin_scope',sel.value);}catch(_){}$('#ciMatches').innerHTML='';res.className='scanres idle';res.textContent='Ready to scan.';setCounts(null);refresh();};
+  try{localStorage.setItem('lr_checkin_scope',sel.value);}catch(_){}
+  refresh();
+
+  /* manual: look someone up, or paste a ticket link / code */
+  $('#ciFind').onsubmit=async e=>{e.preventDefault();const q=$('#ciQuery').value.trim();if(q.length<2){$('#ciMatches').innerHTML='<p class="muted">Type at least 2 letters.</p>';return;}
+   if(/[0-9a-f]{32}/i.test(q)){$('#ciQuery').value='';await handleCode(q);return;}
+   $('#ciMatches').innerHTML='<p class="muted">Searching…</p>';
+   try{const r=await cia({action:'lookup',scope:scope(),query:q});const m=r.matches||[];
+    $('#ciMatches').innerHTML=m.length?'<div class="tablewrap"><table><tbody>'+m.map(x=>`<tr><td><b>${esc(x.full_name)}</b><br><span class="muted">${esc(x.registration_number)} · ${esc(x.email_hint)}</span></td><td>${x.checked_in_at?'<span class="status yes">Checked in '+esc(hhmm(x.checked_in_at))+'</span>':`<button class="btn" data-ci="${esc(x.registration_id)}">Check in</button>`}</td></tr>`).join('')+'</tbody></table></div>':'<p class="muted">Nobody matched. Check the spelling, or that they have paid.</p>';
+    $('#ciMatches').querySelectorAll('[data-ci]').forEach(b=>b.onclick=async()=>{b.disabled=true;await send({action:'checkin',registration_id:b.dataset.ci});$('#ciMatches').innerHTML='';$('#ciQuery').value='';});
+   }catch(err){$('#ciMatches').innerHTML='<p class="message" style="color:#a51d25">'+esc(err.message)+'</p>';}};
+
+  /* camera */
+  $('#ciStart').onclick=async()=>{
+   if(scanner)return;const video=$('#ciVideo');camMsg.textContent='Starting camera…';
+   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){camMsg.textContent='This browser cannot use the camera. Use the search below.';return;}
+   let stream;try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});}
+   catch(err){camMsg.textContent=err&&err.name==='NotAllowedError'?'Camera blocked. Allow the camera for this site in your browser settings, or use the search below.':err&&err.name==='NotFoundError'?'No camera found. Use the search below.':'Could not start the camera. Use the search below.';return;}
+   video.srcObject=stream;try{await video.play();}catch(_){}
+   let detector=null;if('BarcodeDetector' in window){try{const f=await window.BarcodeDetector.getSupportedFormats();if(f.includes('qr_code'))detector=new window.BarcodeDetector({formats:['qr_code']});}catch(_){}}
+   if(!detector){try{await loadJsQR();}catch(_){stream.getTracks().forEach(t=>t.stop());camMsg.textContent='The scanner could not load (check the internet). Use the search below.';return;}}
+   const cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true});let alive=true,working=false;
+   const timer=setInterval(async()=>{if(!alive||working||busy||video.readyState<2||!video.videoWidth)return;working=true;
+    try{let raw=null;
+     if(detector){const c=await detector.detect(video);if(c&&c[0])raw=c[0].rawValue;}
+     else{const w=Math.min(640,video.videoWidth),h=Math.round(video.videoHeight*w/video.videoWidth);cv.width=w;cv.height=h;cx.drawImage(video,0,0,w,h);const img=cx.getImageData(0,0,w,h);const c=window.jsQR(img.data,w,h,{inversionAttempts:'attemptBoth'});if(c)raw=c.data;}
+     if(raw)await handleCode(raw);}catch(_){}finally{working=false;}},250);
+   scanner={stop(){alive=false;clearInterval(timer);stream.getTracks().forEach(t=>t.stop());video.srcObject=null;}};
+   camMsg.textContent='Point at a QR code';$('#ciStart').classList.add('hidden');$('#ciStop').classList.remove('hidden');};
+  $('#ciStop').onclick=()=>{stopScanner();camMsg.textContent='Camera is off';$('#ciStart').classList.remove('hidden');$('#ciStop').classList.add('hidden');};
+ }
+
+ async function attendance(){
+  const d=await cia({action:'programmes'});const progs=d.programmes||[];
+  if(!progs.length){view.innerHTML='<h1>Attendance</h1><p class="sub">There are no published programmes for you yet.</p>';return;}
+  let last='';try{last=localStorage.getItem('lr_checkin_scope')||'';}catch(_){}
+  view.innerHTML=`<h1>Attendance</h1><p class="sub">Who has arrived. Event Managers and Super Admins can check people in by hand or undo a mistake.</p>
+   <label class="field">Programme<select id="atProg">${progOptions(progs,last)}</select></label><div id="atBody"><p class="muted">Loading…</p></div>`;
+  const sel=$('#atProg');
+  async function load(){
+   const sc=scopeFrom(sel.value),col=sc.type==='event'?'event_id':'edition_id';$('#atBody').innerHTML='<p class="muted">Loading…</p>';
+   const [rg,ck]=await Promise.all([db.from('registrations').select('id,full_name,email,registration_number,payment_status').in('payment_status',['paid','free','complimentary']).eq(col,sc.id).order('full_name').range(0,4999),db.from('checkins').select('registration_id,checked_in_at,checked_in_by_email,method').eq(col,sc.id).range(0,4999)]);
+   if(rg.error||ck.error){$('#atBody').innerHTML='<p class="message" style="color:#a51d25">'+esc((rg.error||ck.error).message)+'</p>';return;}
+   const by={};(ck.data||[]).forEach(c=>by[c.registration_id]=c);const rows=(rg.data||[]).map(r=>Object.assign({},r,{ci:by[r.id]||null}));
+   const total=rows.length,arrived=rows.filter(r=>r.ci).length,pct=total?Math.round(arrived*100/total):0;
+   $('#atBody').innerHTML=`<div class="cards" style="margin-bottom:12px"><div class="stat"><b>${total}</b><span>Confirmed</span></div><div class="stat"><b>${arrived}</b><span>Checked in</span></div><div class="stat"><b>${total-arrived}</b><span>Not yet arrived</span></div><div class="stat"><b>${pct}%</b><span>Attendance</span></div></div>
+    <div class="actions" style="margin-bottom:10px"><input id="atSearch" placeholder="Search name, email or registration number" style="flex:1;min-width:200px"><select id="atFilter"><option value="">Everyone</option><option value="in">Checked in</option><option value="out">Not yet arrived</option></select><button class="btn" id="atExport" type="button">Export CSV</button></div><p class="message" id="atMsg"></p>
+    <div class="tablewrap"><table><thead><tr><th>Attendee</th><th>Reg ID</th><th>Status</th><th>Checked in</th><th></th></tr></thead><tbody id="atRows"></tbody></table></div>`;
+   const draw=()=>{const q=$('#atSearch').value.trim().toLowerCase(),f=$('#atFilter').value;const shown=rows.filter(r=>(!q||[r.full_name,r.email,r.registration_number].some(v=>String(v||'').toLowerCase().includes(q)))&&(!f||(f==='in')===!!r.ci));
+    $('#atRows').innerHTML=shown.map(r=>`<tr><td><b>${esc(r.full_name)}</b><br><span class="muted">${esc(r.email)}</span></td><td><b>${esc(r.registration_number||'—')}</b></td><td>${esc(STATUS_LABEL[r.payment_status]||r.payment_status)}</td><td>${r.ci?`<span class="status yes">${esc(hhmm(r.ci.checked_in_at))}</span><br><span class="muted" style="font-size:11px">${esc(r.ci.checked_in_by_email||'')}${r.ci.method==='manual'?' · manual':''}</span>`:'<span class="muted">—</span>'}</td><td>${r.ci?`<button class="btn light" data-undo="${esc(r.id)}">Undo</button>`:`<button class="btn" data-in="${esc(r.id)}">Check in</button>`}</td></tr>`).join('')||'<tr><td colspan="5" class="muted">Nobody matches.</td></tr>';
+    $('#atRows').querySelectorAll('[data-in]').forEach(b=>b.onclick=async()=>{const r=rows.find(x=>x.id===b.dataset.in);if(!confirm('Check in '+r.full_name+' (no QR scan)?'))return;b.disabled=true;try{const j=await cia({action:'checkin',scope:sc,registration_id:r.id});await load();$('#atMsg').textContent=j.result==='checked_in'?r.full_name+' checked in.':r.full_name+': '+String(j.result).replace(/_/g,' ')+'.';}catch(err){$('#atMsg').style.color='#a51d25';$('#atMsg').textContent=err.message;b.disabled=false;}});
+    $('#atRows').querySelectorAll('[data-undo]').forEach(b=>b.onclick=async()=>{const r=rows.find(x=>x.id===b.dataset.undo);if(!confirm('Undo the check-in for '+r.full_name+'? They will be able to be checked in again.'))return;b.disabled=true;try{const j=await cia({action:'undo',registration_id:r.id});await load();$('#atMsg').textContent=j.result==='undone'?'Check-in undone for '+r.full_name+'.':String(j.result).replace(/_/g,' ')+'.';}catch(err){$('#atMsg').style.color='#a51d25';$('#atMsg').textContent=err.message;b.disabled=false;}});};
+   $('#atSearch').oninput=draw;$('#atFilter').onchange=draw;draw();
+   $('#atExport').onclick=()=>downloadCsv('leadership-room-attendance.csv',[['registration_number',r=>r.registration_number],['full_name',r=>r.full_name],['email',r=>r.email],['status',r=>r.payment_status],['checked_in',r=>r.ci?'yes':'no'],['checked_in_at',r=>r.ci?r.ci.checked_in_at:''],['checked_in_by',r=>r.ci?r.ci.checked_in_by_email:''],['method',r=>r.ci?r.ci.method:'']],rows);
+  }
+  sel.onchange=()=>{try{localStorage.setItem('lr_checkin_scope',sel.value);}catch(_){}load();};load();
+ }
+
  /* ===== Stage 1: roles, scopes, administrators ===== */
  let me={role:'checkin_staff',scope_all:false,scopes:[]};
  const isSuper=()=>me.role==='super_admin';
  const ROLE_LABEL={super_admin:'Super Admin',event_manager:'Event Manager',checkin_staff:'Check-in Staff'};
  const ROLE_HELP={super_admin:'Everything: create and delete editions and events, payments, settings and administrators.',event_manager:'Edit and publish assigned editions/events, see their registrations and payments, correct attendee details. Cannot create or delete items, change payment figures, or manage administrators.',checkin_staff:'See assigned editions/events and (from Stage 4) scan tickets at the door. No access to attendee lists or payments.'};
  async function loadMe(){const {data,error}=await db.from('admin_users').select('role,scope_all,email,full_name').eq('user_id',currentUser.id).maybeSingle();if(error||!data){await db.auth.signOut();throw new Error('Could not read your administrator role. Please try again.');}const sc=await db.from('admin_scopes').select('event_id,edition_id').eq('user_id',currentUser.id);me=Object.assign({},data,{scopes:(sc.data||[])});}
- function viewAllowed(v){if(isSuper())return true;if(v==='overview'||v==='account')return true;if(me.role==='event_manager'){if(v==='editions'||v==='events'||v==='registrations')return true;if(v==='announcements')return !!me.scope_all;}return false;}
+ function viewAllowed(v){if(isSuper())return true;if(v==='overview'||v==='account'||v==='checkin')return true;if(v==='attendance')return me.role==='event_manager';if(me.role==='event_manager'){if(v==='editions'||v==='events'||v==='registrations')return true;if(v==='announcements')return !!me.scope_all;}return false;}
  function canEdit(table,id){if(isSuper())return true;if(table==='announcements')return viewAllowed('announcements');if(me.role!=='event_manager')return false;if(me.scope_all)return true;return me.scopes.some(x=>(table==='events'&&x.event_id===id)||(table==='editions'&&x.edition_id===id));}
  function applyNav(){document.querySelectorAll('.navbtn').forEach(b=>b.classList.toggle('hidden',!viewAllowed(b.dataset.view)));$('#userTag').textContent=((me.full_name||currentUser.email||'ADMIN')+' · '+(ROLE_LABEL[me.role]||me.role)).toUpperCase();}
  async function adminApi(body,endpoint){const {data}=await db.auth.getSession();const token=data.session&&data.session.access_token;const r=await fetch(endpoint||'/api/admin-users',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(body)});let j=null;try{j=await r.json();}catch(_){}if(!r.ok||!j||!j.ok){const e=new Error((j&&j.message)||'Request failed. Please try again.');e.code=j&&j.error;throw e;}return j;}

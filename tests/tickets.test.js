@@ -87,8 +87,9 @@ test('the email: correct content, escaped, one inline QR that decodes to the tic
   assert.ok(!m.html.includes('<script>') && !m.html.includes('<img src=x') && m.html.includes('&lt;script&gt;'), 'name and programme are HTML-escaped');
   assert.ok(m.html.includes('LRCT-007') && m.html.includes('14 March 2027') && m.html.includes(SITE + '/ticket.html?t=' + CODE_A) && m.html.includes('cid:ticketqr'));
   assert.ok(m.text.includes('LRCT-007') && m.text.includes(SITE + '/ticket.html?t=' + CODE_A) && m.text.includes('payment has been received'));
-  assert.equal(m.attachments.length, 1); assert.equal(m.attachments[0].cid, 'ticketqr');
-  assert.equal(decodeQr(m.attachments[0].content), SITE + '/ticket.html?t=' + CODE_A, 'the QR code in the email decodes to the ticket link');
+  assert.equal(m.attachments.length, 2, 'the QR is both embedded and attached'); assert.equal(m.attachments[0].cid, 'ticketqr'); assert.equal(m.attachments[1].cid, undefined); assert.equal(m.attachments[1].filename, 'QR-LRCT-007.png');
+  for (const a of m.attachments) assert.equal(decodeQr(a.content), SITE + '/ticket.html?t=' + CODE_A, 'the QR code decodes to the ticket link');
+  assert.ok(m.html.includes('Cannot see the QR code') && m.text.includes('Cannot see the QR code') && m.html.includes('QR-LRCT-007.png'), 'tells people what to do if images are hidden');
 });
 test('the email wording matches how the person was confirmed', async () => {
   env(); fresh(); const { buildTicketEmail } = require('../api/_lib/mail'); const P = { title: 'T', date: '', venue: '' };
@@ -105,7 +106,7 @@ test('delivery: a real email arrives at the attendee, from the configured Gmail,
   assert.equal(m.to.value[0].address, 'ada@example.com'); assert.equal(m.from.value[0].address, 'sender@gmail.test'); assert.equal(m.from.value[0].name, 'Leadership Room');
   assert.equal(m.replyTo.value[0].address, 'elevatesummit001@gmail.com'); assert.match(m.subject, /LRCT-001/);
   assert.match(m.html, /Campus Tour 2027/); assert.match(m.html, /14 March 2027/); assert.match(m.html, /Ago-Iwoye/);
-  assert.equal(m.attachments.length, 1); assert.equal(decodeQr(m.attachments[0].content), SITE + '/ticket.html?t=' + r.ticket_code);
+  assert.equal(m.attachments.length, 2); assert.deepEqual(m.attachments.map((a) => a.contentDisposition).sort(), ['attachment', 'inline']); for (const a of m.attachments) assert.equal(decodeQr(a.content), SITE + '/ticket.html?t=' + r.ticket_code);
   assert.deepEqual(st.records, ['sent']); assert.equal(st.regs[0].email_status, 'sent'); await s.close();
 });
 test('delivery: the App Password may be pasted with spaces (as Google shows it)', async () => {
