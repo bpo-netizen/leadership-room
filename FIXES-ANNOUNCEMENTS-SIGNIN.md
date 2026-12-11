@@ -1,25 +1,23 @@
-# Fixes: announcements not saving, and sign-in on a flaky connection
+# Fixes: announcements, and the silent sign-in
 
-## What to upload (only these two matter)
-- `admin/admin.js`  (the fix)
-- `admin/diagnose.html`  (a troubleshooting page; delete it again when you are done)
-No database (SQL) change is needed. The other files in this zip are tests; uploading them is optional.
+## Upload these (keep the folder structure)
+- `vendor/`  (NEW folder with 2 files: the sign-in library and the QR reader, now hosted on YOUR site)
+- `index.html`, `vercel.json`
+- `admin/admin.js`, `admin/index.html`, `admin/diagnose.html`
+No database (SQL) change. Files in `tests/` are optional.
 
-## 1. Announcements could never be saved (fixed)
-The dashboard added an "updated_at" field to every save, but the announcements table has no such column, so the
-database refused every announcement. (It was like this from the original version; it was never tested properly.)
-Now it only sends fields the table has. Tested against the real database: create, edit, publish/unpublish.
+## 1. Announcements could never save (fixed)
+The dashboard sent an `updated_at` field that the announcements table does not have. Fixed and tested
+against the real table. After uploading: Announcements > title + text > Status "published" > Save.
+It appears on the public site above the footer.
 
-After uploading: Dashboard > Announcements > fill the title and text, set Status to "published" > Save item.
-It should say "Saved successfully", and the announcement appears on the public site in an
-"Updates & announcements" section above the footer.
+## 2. Sign-in that succeeds and then goes silent (fixed at the root)
+The site (public pages AND dashboard) downloaded its sign-in library live from a third-party CDN at a
+floating version, with no visible failure. It is now hosted on your own site at a fixed, tested version.
+Every step after sign-in now shows what it is doing ("Checking permissions…", "Loading your role…"). If a step stalls, a red
+message names the step. If the library or the dashboard script cannot start, a red message says so.
+The page can no longer reload silently. A dropped connection is retried automatically (3 tries).
 
-## 2. Sign-in on a poor connection (improved)
-If a sign-in request is dropped or slow, the dashboard now retries automatically (3 tries) and tells you
-"The connection is slow. Trying again (2 of 3)…". A wrong password is never retried.
-If it still cannot connect, it shows a clear RED message instead of silently reloading.
-
-## If sign-in still fails on a phone or laptop
-Open  https://leadership-room-eosin.vercel.app/admin/diagnose.html  on THAT device, type your email and password,
-press "Test sign-in", and send the lines it prints. Line 3 shows whether the device can reach Supabase reliably
-(3 tries, with timings); line 6 shows Supabase's exact answer to the sign-in.
+## If it still fails
+Read the RED message under the Sign in button and send it to me exactly. It now says where it stopped.
+The page /admin/diagnose.html still works as a second check. Delete it when finished.

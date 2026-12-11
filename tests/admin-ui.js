@@ -56,7 +56,7 @@ async function check(name, fn) { try { await fn(); log(true, name); } catch (e) 
   let compHandler = null;
   async function open(config, apiHandler) {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
-    await ctx.route('https://cdn.jsdelivr.net/**', (r) => r.fulfill({ contentType: 'text/javascript', body: 'window.__cdn=1;' }));
+    await ctx.route('**/vendor/supabase-js-*.js', (r) => r.fulfill({ contentType: 'text/javascript', body: 'window.__cdn=1;' }));
     await ctx.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
     await ctx.route('**/api/admin-users', async (r) => { const body = JSON.parse(r.request().postData() || '{}'); apiCalls.push({ body, auth: r.request().headers()['authorization'] });
       const out = apiHandler ? await apiHandler(body) : { status: 200, json: { ok: true } }; r.fulfill({ status: out.status, contentType: 'application/json', body: JSON.stringify(out.json) }); });

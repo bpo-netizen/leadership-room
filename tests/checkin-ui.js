@@ -44,8 +44,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   async function open(config, api, size) {
     const ctx = await browser.newContext({ viewport: size || { width: 390, height: 844 }, permissions: ['camera'] }); const calls = []; const state = { calls, jsqrLoaded: 0 };
-    await ctx.route('**/jsqr@1.4.0/dist/jsQR.js', (r) => { state.jsqrLoaded++; r.fulfill({ contentType: 'text/javascript', body: JSQR }); });
-    await ctx.route('https://cdn.jsdelivr.net/npm/@supabase/**', (r) => r.fulfill({ contentType: 'text/javascript', body: 'window.__cdn=1;' }));
+    await ctx.route('**/vendor/jsQR-1.4.0.js', (r) => { state.jsqrLoaded++; r.fulfill({ contentType: 'text/javascript', body: JSQR }); });
+    await ctx.route('**/vendor/supabase-js-*.js', (r) => r.fulfill({ contentType: 'text/javascript', body: 'window.__cdn=1;' }));
     await ctx.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
     await ctx.route('**/api/checkin', async (r) => { const body = JSON.parse(r.request().postData() || '{}'); calls.push({ body, auth: r.request().headers()['authorization'], at: Date.now() });
       if (api === 'offline') return r.abort('connectionfailed'); const out = await api(body, calls); r.fulfill({ status: out.status || 200, contentType: 'application/json', body: JSON.stringify(out.json) }); });

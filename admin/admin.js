@@ -2,10 +2,12 @@
  const SUPABASE_URL=window.LEADERSHIP_SUPABASE_URL, KEY=window.LEADERSHIP_SUPABASE_PUBLISHABLE_KEY;
  const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const loginBox=$('#loginBox'), app=$('#app'), view=$('#view'), msg=$('#loginMessage'); let db, currentUser, active='overview';
- if(!window.supabase||!SUPABASE_URL||SUPABASE_URL.includes('PASTE_')||!KEY||KEY.includes('PASTE_')){msg.textContent='Setup needed: add your Project URL and publishable key to supabase-config.js.';return;}
+ if(!window.supabase){msg.style.color='#a51d25';msg.style.fontWeight='600';msg.textContent='The sign-in library could not load. Please check your internet connection, turn off any ad blocker or VPN, and reload the page.';return;}
+ if(!SUPABASE_URL||SUPABASE_URL.includes('PASTE_')||!KEY||KEY.includes('PASTE_')){msg.textContent='Setup needed: add your Project URL and publishable key to supabase-config.js.';return;}
  db=window.supabase.createClient(SUPABASE_URL,KEY);
  async function allowed(){const {data,error}=await db.rpc('is_admin');if(error||data!==true){await db.auth.signOut();throw new Error('This account is not on the Leadership Room admin allow-list. Ask the project owner to authorise its Auth user ID.');}}
- async function showApp(user){currentUser=user;await allowed();await loadMe();applyNav();loginBox.classList.add('hidden');app.classList.remove('hidden');$('#logout').classList.remove('hidden');await render(me.role==='checkin_staff'?'checkin':'overview');}
+ const step=(label,p,ms)=>{msg.style.color='';msg.style.fontWeight='';msg.style.fontSize='';msg.textContent=label+'…';return Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error('STUCK:'+label)),ms||15000))]);};
+ async function showApp(user){currentUser=user;await step('Checking permissions',allowed());await step('Loading your role',loadMe());applyNav();loginBox.classList.add('hidden');app.classList.remove('hidden');$('#logout').classList.remove('hidden');await render(me.role==='checkin_staff'?'checkin':'overview');}
  $('#loginForm').addEventListener('submit',async e=>{e.preventDefault();msg.style.color='';msg.textContent='Signing in…';const f=new FormData(e.currentTarget);const fail=t=>{msg.style.color='#a51d25';msg.style.fontWeight='600';msg.style.fontSize='15px';msg.textContent=t;};
   /* A flaky connection must not lock you out: dropped or slow requests are retried automatically (3 tries). A wrong password is never retried. */
   const email=String(f.get('email')||'').trim(),password=f.get('password');
@@ -17,9 +19,10 @@
    if(n<3){msg.style.color='';msg.style.fontWeight='';msg.style.fontSize='';msg.textContent='The connection is slow. Trying again ('+(n+1)+' of 3)…';await new Promise(r=>setTimeout(r,1200));}
   }
   if(!res){fail(lastErr&&lastErr.message==='timeout'?'This is taking too long. Please check your internet connection and try again.':'Could not reach the sign-in service. Please check your connection and try again.');return;}
-  const {data,error}=res;if(error){fail(/invalid login/i.test(error.message)?'Wrong email or password. Please check and try again.':error.message);return;}try{await showApp(data.user);}catch(err){fail(err.message);}});
+  const {data,error}=res;if(error){fail(/invalid login/i.test(error.message)?'Wrong email or password. Please check and try again.':error.message);return;}try{await showApp(data.user);}catch(err){fail(/^STUCK:/.test(err.message)?'Signed in, but the dashboard stopped at "'+err.message.slice(6)+'". Please reload the page and try again. If it keeps happening, tell the developer this exact message.':(err.message||'Something went wrong. Please reload and try again.'));}});
+ window.__adminReady=true;
  $('#logout').addEventListener('click',async()=>{await db.auth.signOut();location.reload();});
- db.auth.getSession().then(async({data})=>{if(data.session){try{await showApp(data.session.user);}catch(e){loginBox.classList.remove('hidden');msg.textContent=e.message;}}});
+ db.auth.getSession().then(async({data})=>{if(data.session){try{await showApp(data.session.user);}catch(e){loginBox.classList.remove('hidden');msg.style.color='#a51d25';msg.style.fontWeight='600';msg.textContent=/^STUCK:/.test(e.message)?'The dashboard stopped at "'+e.message.slice(6)+'". Please reload the page and sign in again.':(e.message||'Please sign in again.');}}}).catch(e=>{msg.style.color='#a51d25';msg.textContent='Could not restore your session. Please sign in again.';});
  db.auth.onAuthStateChange((_event,session)=>{if(!session){app.classList.add('hidden');loginBox.classList.remove('hidden');$('#logout').classList.add('hidden');}});
  document.querySelectorAll('.navbtn').forEach(b=>b.addEventListener('click',()=>render(b.dataset.view)));
  async function count(table){const {count,error}=await db.from(table).select('*',{count:'exact',head:true});if(error)throw error;return count||0;}
@@ -108,7 +111,7 @@
  const STATUS_LABEL={paid:'Paid',free:'Free',complimentary:'Complimentary'};
  function downloadCsv(name,cols,rows){const cell=v=>{let t=String(v??'');if(/^[=+\-@\t\r]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"';};const csv='\uFEFF'+[cols.map(c=>c[0]).join(','),...rows.map(r=>cols.map(c=>cell(c[1](r))).join(','))].join('\r\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download=name;a.click();URL.revokeObjectURL(a.href);}
  function beep(kind){try{const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;const ctx=new AC(),seq=kind==='ok'?[[880,0.12]]:kind==='dup'?[[520,0.12],[520,0.12]]:[[200,0.4]];let t=ctx.currentTime;seq.forEach(([f,d])=>{const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=f;o.type=kind==='bad'?'sawtooth':'sine';g.gain.value=0.15;o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+d);t+=d+0.07;});setTimeout(()=>{try{ctx.close();}catch(_){}},1200);}catch(_){}try{navigator.vibrate&&navigator.vibrate(kind==='ok'?80:kind==='dup'?[80,60,80]:300);}catch(_){}}
- function loadJsQR(){return new Promise((res,rej)=>{if(window.jsQR)return res();const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';s.onload=()=>res();s.onerror=()=>rej(new Error('scanner library'));document.head.append(s);});}
+ function loadJsQR(){return new Promise((res,rej)=>{if(window.jsQR)return res();const s=document.createElement('script');s.src='/vendor/jsQR-1.4.0.js';s.onload=()=>res();s.onerror=()=>rej(new Error('scanner library'));document.head.append(s);});}
  const progOptions=(list,last)=>list.map(p=>`<option value="${esc(p.type+':'+p.id)}"${p.type+':'+p.id===last?' selected':''}>${esc(p.title)}${p.date?' ('+esc(p.date)+')':''}</option>`).join('');
  const scopeFrom=v=>{const [type,...rest]=String(v||'').split(':');return {type,id:rest.join(':')};};
 

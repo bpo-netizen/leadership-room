@@ -138,7 +138,7 @@ const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   const newPage = async (viewport) => {
     const ctx = await browser.newContext({ viewport });
-    await ctx.route('https://cdn.jsdelivr.net/**', (r) => r.fulfill({ contentType: 'text/javascript', body: SUPABASE_STUB }));
+    await ctx.route('**/vendor/supabase-js-*.js', (r) => r.fulfill({ contentType: 'text/javascript', body: SUPABASE_STUB }));
     await ctx.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
     const page = await ctx.newPage(); page.errors = [];
     page.on('pageerror', (e) => page.errors.push(e.message));
@@ -182,7 +182,7 @@ const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!
 
   // pay more than the minimum, complete via simulated Paystack
   await page.fill('#payRegForm input[name=amount_ngn]', '2500');
-  await Promise.all([page.waitForURL(/payment-complete\.html/), page.locator('#payRegSubmit').click()]);
+  await Promise.all([page.waitForURL(/payment-complete\.html/, { waitUntil: 'commit' }), page.locator('#payRegSubmit').click()]);
   await page.waitForSelector('#paid:not(.hidden)', { timeout: 8000 });
   const regNo = await page.locator('#regNo').innerText();
   ok(regNo === 'LRCT-001', 'Return page: shows registration number LRCT-001 (got ' + regNo + ')');
@@ -200,7 +200,7 @@ const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!
   await page.screenshot({ path: SHOTS + '/04-modal-mobile.png' });
   // intercept the redirect to Paystack to simulate the customer closing the window
   await page.route('**/__fake-paystack**', (r) => r.fulfill({ status: 302, headers: { Location: '/payment-complete.html?reference=' + new URL(r.request().url()).searchParams.get('reference') } }));
-  await Promise.all([page.waitForURL(/payment-complete\.html/), page.locator('#payRegSubmit').click()]);
+  await Promise.all([page.waitForURL(/payment-complete\.html/, { waitUntil: 'commit' }), page.locator('#payRegSubmit').click()]);
   await page.waitForSelector('#pending:not(.hidden)', { timeout: 8000 });
   ok((await page.locator('#pendingNo').innerText()).includes('LRCT-002'), 'Return page: unpaid attendee sees pending + their number LRCT-002');
   await page.screenshot({ path: SHOTS + '/05-pending-mobile.png' });
@@ -293,12 +293,12 @@ const ok = (cond, msg) => { console.log((cond ? 'PASS ' : 'FAIL ') + msg); if (!
   ok(!(await page.locator('#payRegAmountLabel').isVisible()) && (await page.locator('#payRegFixed').innerText()).includes('₦5,000'), 'Stage 2: fixed-price programme shows the fee and no amount box');
   ok(!(await page.locator('#payRegForm input[name=amount_ngn]').evaluate((e) => e.required)), 'Stage 2: the hidden amount box can no longer block the form');
   await page.fill('#payRegForm input[name=full_name]', 'Fixed Fola'); await page.fill('#payRegForm input[name=email]', 'fola@example.com'); await page.fill('#payRegForm input[name=phone]', '08012345678');
-  await Promise.all([page.waitForURL(/payment-complete\.html/), page.locator('#payRegSubmit').click()]); await page.waitForSelector('#pending:not(.hidden), #paid:not(.hidden)', { timeout: 8000 });
+  await Promise.all([page.waitForURL(/payment-complete\.html/, { waitUntil: 'commit' }), page.locator('#payRegSubmit').click()]); await page.waitForSelector('#pending:not(.hidden), #paid:not(.hidden)', { timeout: 8000 });
 
   await page.waitForSelector('#paid:not(.hidden)', { timeout: 15000 });
   const tb = page.locator('#ticketBtn'); ok(await tb.isVisible(), 'Stage 3: the "payment confirmed" page shows a "View my ticket" button');
   ok((await page.locator('#paidNote').innerText()).includes('QR code') && !(await page.locator('#paidNote').innerText()).includes('emailed'), 'Stage 3: and says to save the ticket (no false claim of an email)');
-  await Promise.all([page.waitForURL(/ticket\.html\?t=/), tb.click()]); await page.waitForSelector('#ticket:not(.hidden)');
+  await Promise.all([page.waitForURL(/ticket\.html\?t=/, { waitUntil: 'commit' }), tb.click()]); await page.waitForSelector('#ticket:not(.hidden)');
   ok((await page.locator('#fStatus').innerText()) === 'Paid' && (await page.locator('#fProg').innerText()) === 'Fixed Price Workshop', 'Stage 3: a paid ticket opens from the payment page and shows Paid');
   ok(state.registrations.find((r) => r.email === 'fola@example.com').amount_kobo === 500000, 'Stage 2: fixed price charged by the server as ₦5,000 although the browser sent no amount');
   state.events.splice(state.events.findIndex((e) => e.id === FREE_ID), 4);   // back to the original single Campus Tour for the admin checks below
