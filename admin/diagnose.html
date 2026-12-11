@@ -17,9 +17,13 @@ var URL_=window.LEADERSHIP_SUPABASE_URL,KEY=window.LEADERSHIP_SUPABASE_PUBLISHAB
 log('1. Supabase library loaded: '+(window.supabase&&window.supabase.createClient?'YES':'NO — the dashboard cannot work (blocked by browser, ad blocker or network)'),window.supabase&&window.supabase.createClient?'ok':'bad');
 log('2. Site settings found: '+(URL_&&KEY?'YES  ('+URL_.replace('https://','').split('.')[0]+', key starts '+String(KEY).slice(0,14)+'…)':'NO — supabase-config.js is missing or empty'),URL_&&KEY?'ok':'bad');
 (async function(){
-  try{var r=await fetch(URL_+'/auth/v1/health',{headers:{apikey:KEY}});var t=await r.text();log('3. Can this browser reach Supabase? HTTP '+r.status+(r.ok?' — YES':' — '+t.slice(0,160)),r.ok?'ok':'bad');}
-  catch(e){log('3. Can this browser reach Supabase? NO — '+e.message+' (network, VPN, firewall or blocker)','bad');}
-  try{var a=await fetch('./admin.js',{cache:'no-store'});var s=await a.text();log('4. Dashboard file on the site: HTTP '+a.status+', '+s.length+' bytes, '+(s.indexOf('builderRead')>-1?'newest version (Stage 2)':s.indexOf('loadMe')>-1?'Stage 1 version':'original version'),a.ok?'ok':'bad');}
+  var okc=0,times=[];
+  for(var k=1;k<=3;k++){var t0=Date.now();
+    try{var ac=new AbortController();var to=setTimeout(function(){ac.abort();},8000);var r=await fetch(URL_+'/auth/v1/health',{headers:{apikey:KEY},signal:ac.signal,cache:'no-store'});clearTimeout(to);var ms=Date.now()-t0;times.push(r.ok?ms+'ms':'HTTP '+r.status);if(r.ok)okc++;}
+    catch(e){times.push((e&&e.name==='AbortError'?'no answer in 8s':'failed: '+e.message));}
+  }
+  log('3. Can this device reach Supabase? '+okc+' of 3 tries worked ('+times.join(' | ')+')'+(okc===3?' — GOOD':okc===0?' — NO: this device cannot reach Supabase right now (network, VPN, firewall or blocker)':' — UNRELIABLE: the connection is dropping requests. Try other Wi-Fi or mobile data.'),okc===3?'ok':'bad');
+  try{var a=await fetch('./admin.js',{cache:'no-store'});var s=await a.text();log('4. Dashboard file on the site: HTTP '+a.status+', '+s.length+' bytes, '+(s.indexOf('Stage 4: door check-in')>-1?'newest version (Stage 4)':s.indexOf('builderRead')>-1?'Stage 2-3 version':s.indexOf('loadMe')>-1?'Stage 1 version':'original version'),a.ok?'ok':'bad');}
   catch(e){log('4. Dashboard file: could not load — '+e.message,'bad');}
   log('5. Page errors so far: '+(window.__errs.length?window.__errs.join(' | '):'none'),window.__errs.length?'bad':'ok');
   log('\nNow type your email and password below and press Test sign-in.');

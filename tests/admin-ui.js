@@ -24,6 +24,7 @@ const STUB = `
       var rows=(T[table]||[]); if(table==='admin_scopes'){ rows=CFG.scopes.map(function(s){return Object.assign({user_id:CFG.userId},s);}); }
       if(table==='admin_users'&&op==='select'){ rows=rows.filter(function(r){return r.user_id===CFG.userId;}); }
       if(op==='select'){ var out=rows.filter(match); if(head) return {count:out.length,data:null,error:null}; return one?{data:out[0]||null,error:null}:{data:out,error:null,count:out.length}; }
+      if((op==='insert'||op==='update')&&CFG.schema&&CFG.schema[table]){ var bad=Object.keys(payload).filter(function(k){return CFG.schema[table].indexOf(k)<0;}); if(bad.length) return {data:null,error:{message:"Could not find the '"+bad[0]+"' column of '"+table+"' in the schema cache"}}; }
       if(op==='insert'){ if(CFG.role!=='super_admin'&&table!=='announcements') return {data:null,error:{message:'new row violates row-level security policy'}}; return {data:null,error:null}; }
       if(op==='update'){ var hit=rows.filter(match).filter(function(r){return canEdit(table,r.id);}); hit.forEach(function(r){Object.assign(r,payload);}); return {data:wantRows?hit:null,error:null}; }
       if(op==='delete'){ return {data:null,error:CFG.deleteError?{message:CFG.deleteError}:null}; } }
@@ -42,6 +43,7 @@ function cfg(over) {
     tables: { events, editions: [{ id: ED_1, title: 'Edition One', status: 'published', created_at: '2026-01-01' }], registrations: [], announcements: [],
       admin_users: [{ user_id: 'u-1', role: 'super_admin', scope_all: false, email: 'gift@example.test', full_name: 'Gift' }], admin_scopes: [], site_settings: [] } }, over || {});
 }
+const SCHEMA = JSON.parse(fs.readFileSync(path.join(__dirname, 'schema-columns.json'), 'utf8'));
 let failures = 0; const log = (ok, name, extra) => { console.log((ok ? 'ok   ' : 'FAIL ') + name + (extra ? ' — ' + extra : '')); if (!ok) failures++; };
 async function check(name, fn) { try { await fn(); log(true, name); } catch (e) { log(false, name, e.message.split('\n')[0]); } }
 
@@ -61,7 +63,7 @@ async function check(name, fn) { try { await fn(); log(true, name); } catch (e) 
     await ctx.route('**/api/admin-registration', async (r) => { const body = JSON.parse(r.request().postData() || '{}'); apiCalls.push({ endpoint: 'admin-registration', body, auth: r.request().headers()['authorization'] });
       const out = compHandler ? await compHandler(body) : { status: 200, json: { ok: true, registration_number: 'LRCT-099' } }; r.fulfill({ status: out.status, contentType: 'application/json', body: JSON.stringify(out.json) }); });
     const page = await ctx.newPage(); const errors = []; page.on('pageerror', (e) => errors.push(e.message));
-    await page.addInitScript('window.__CFG=' + JSON.stringify(config) + ';' + STUB);
+    config.schema = SCHEMA; await page.addInitScript('window.__CFG=' + JSON.stringify(config) + ';' + STUB);
     await page.goto('http://localhost:4175/admin/'); await page.waitForSelector('#app:not(.hidden)', { timeout: 5000 }); await page.waitForTimeout(150);
     page.errors = errors; return page;
   }
@@ -286,6 +288,36 @@ async function check(name, fn) { try { await fn(); log(true, name); } catch (e) 
     assert.equal(said.length, 1); assert.match(said[0], /already has registrations/); assert.match(said[0], /set Status to draft/); assert.ok(!/foreign key|registrations_event_id_fkey/.test(said[0]), 'no technical jargon');
     const p2 = await open(superCfg({ deleteError: 'new row violates row-level security policy' })); const s2 = []; p2.on('dialog', async (d) => { if (d.type() !== 'confirm') s2.push(d.message()); await d.accept(); });
     await p2.click('[data-view=events]'); await p2.waitForSelector('[data-delete]'); await p2.click('[data-delete="' + EV_A + '"]'); await p2.waitForTimeout(300); assert.match(s2[0], /do not have permission/);
+  });
+
+
+  /* ===================== Announcements (against the REAL table columns) ===================== */
+  await check('ANNOUNCEMENTS: create, edit, unpublish and list work, sending only columns the real table has', async () => {
+    const annRow = { id: 'an1', title: 'Old news', content: 'Old text', status: 'published', created_at: '2026-12-01T10:00:00Z' };
+    const page = await open(cfg('super_admin', {}) && Object.assign(cfg(), { role: 'super_admin' })); await page.click('[data-view=announcements]'); await page.waitForSelector('#itemForm');
+    await page.fill('#itemForm [name=title]', 'Campus Tour dates announced'); await page.fill('#itemForm [name=content]', 'Join us on 14 March 2027.'); await page.selectOption('#itemForm [name=status]', 'published');
+    await page.click('#itemForm button[type=submit]'); await page.waitForFunction(() => /Saved successfully|Could not find/.test(document.querySelector('#formMsg')?.textContent || ''), null, { timeout: 5000 });
+    assert.match(await page.textContent('#formMsg'), /Saved successfully/, 'the save must succeed, but the page said: ' + (await page.textContent('#formMsg')));
+    const w = await lastWrite(page); assert.equal(w.op, 'insert'); assert.deepEqual(Object.keys(w.payload).sort(), ['content', 'status', 'title'], 'exactly the three announcement fields');
+    assert.deepEqual(w.payload, { title: 'Campus Tour dates announced', content: 'Join us on 14 March 2027.', status: 'published' });
+  });
+  await check('ANNOUNCEMENTS: editing an existing announcement saves too', async () => {
+    const t = Object.assign({}, cfg().tables, { announcements: [{ id: 'an1', title: 'Old news', content: 'Old text', status: 'draft', created_at: '2026-12-01T10:00:00Z' }] });
+    const page = await open(Object.assign(cfg(), { tables: t })); await page.click('[data-view=announcements]'); await page.waitForSelector('[data-edit="an1"]'); await page.click('[data-edit="an1"]');
+    assert.equal(await page.inputValue('#itemForm [name=title]'), 'Old news'); await page.fill('#itemForm [name=title]', 'New title'); await page.selectOption('#itemForm [name=status]', 'published'); await page.click('#itemForm button[type=submit]');
+    await page.waitForFunction(() => /Saved successfully|Could not find|permission/.test(document.querySelector('#formMsg')?.textContent || ''), null, { timeout: 5000 }); assert.match(await page.textContent('#formMsg'), /Saved successfully/);
+    const w = await lastWrite(page); assert.equal(w.op, 'update'); assert.deepEqual(Object.keys(w.payload).sort(), ['content', 'status', 'title']);
+  });
+  await check('ANNOUNCEMENTS: an event manager with "all" access can publish; one without cannot even see the page', async () => {
+    const mk = (all) => Object.assign(cfg(), { role: 'event_manager', userId: 'u-2', email: 'm@x.test', scope_all: all, tables: Object.assign({}, cfg().tables, { admin_users: [{ user_id: 'u-2', role: 'event_manager', scope_all: all, email: 'm@x.test' }] }) });
+    const yes = await open(mk(true)); await yes.click('[data-view=announcements]'); await yes.waitForSelector('#itemForm'); await yes.fill('#itemForm [name=title]', 'From the manager'); await yes.click('#itemForm button[type=submit]');
+    await yes.waitForFunction(() => /Saved successfully|Could not find|row-level/.test(document.querySelector('#formMsg')?.textContent || ''), null, { timeout: 5000 }); assert.match(await yes.textContent('#formMsg'), /Saved successfully/);
+    const no = await open(mk(false)); assert.ok(!(await visibleNav(no)).includes('Announcements'));
+  });
+  await check('EVERY dashboard save (editions, events, announcements) only sends columns that exist in the real database', async () => {
+    const captured = {}; const page = await open(superCfg()); await page.click('[data-view=announcements]'); await page.waitForSelector('#itemForm'); await page.fill('#itemForm [name=title]', 'Contract announcement'); await page.fill('#itemForm [name=content]', 'Body'); await page.selectOption('#itemForm [name=status]', 'published'); await page.click('#itemForm button[type=submit]'); await page.waitForFunction(() => /Saved successfully/.test(document.querySelector('#formMsg')?.textContent || ''), null, { timeout: 5000 }); captured.announcements = (await lastWrite(page)).payload;
+    for (const v of ['editions', 'events']) { await page.click('[data-view=' + v + ']'); await page.waitForSelector('#itemForm'); await page.fill('#itemForm [name=title]', 'Contract ' + v); await page.click('#itemForm button[type=submit]'); await page.waitForFunction(() => /Saved successfully|Could not find|violates/.test(document.querySelector('#formMsg')?.textContent || ''), null, { timeout: 5000 }); assert.match(await page.textContent('#formMsg'), /Saved successfully/, v + ': ' + (await page.textContent('#formMsg'))); captured[v] = (await lastWrite(page)).payload; }
+    fs.writeFileSync('/tmp/lr_payloads.json', JSON.stringify(captured, null, 1));
   });
 
   /* ===================== Stage 3 ===================== */
